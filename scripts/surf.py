@@ -119,8 +119,11 @@ def verify_patched_source():
     run(['git', 'diff', '--cached', '--quiet'], cwd=SRC)
     with tempfile.TemporaryDirectory(prefix='surf-index-') as temp:
         check_env = env() | {'GIT_INDEX_FILE': str(Path(temp) / 'index')}
-        for command in [['git', 'read-tree', 'HEAD'],
-                        ['git', 'apply', '--cached', *map(str, patches())],
+        index_path = Path(git('rev-parse', '--git-path', 'index'))
+        if not index_path.is_absolute():
+            index_path = SRC / index_path
+        shutil.copyfile(index_path, check_env['GIT_INDEX_FILE'])
+        for command in [['git', 'apply', '--cached', *map(str, patches())],
                         ['git', 'diff', '--quiet']]:
             subprocess.run(command, cwd=SRC, env=check_env, check=True)
 
