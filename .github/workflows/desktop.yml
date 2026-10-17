@@ -28,6 +28,9 @@ jobs:
         run: python3 scripts/surf.py fetch
       - name: Build Surf
         run: python3 scripts/surf.py build --target '${{ inputs.target }}' --jobs 16
+      - name: Linux headless security and identity smoke
+        if: inputs.target == 'linux-x64'
+        run: node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome headless .local/logs/smoke-headless.json
       - name: Preserve build provenance
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

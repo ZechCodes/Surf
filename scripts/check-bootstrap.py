@@ -2,6 +2,7 @@
 """Validate the real branding patch against minimal pinned source files."""
 import base64
 import json
+import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,10 +20,25 @@ with tempfile.TemporaryDirectory(prefix='surf-patch-check-') as d:
         p = dest / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+    subprocess.run(['git', 'add', '.'], cwd=d, check=True)
+    subprocess.run(['git', '-c', 'user.name=Surf test', '-c', 'user.email=surf-test@localhost',
+                    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Pinned source fixture'], cwd=d, check=True)
     subprocess.run(['git', 'apply', '--check', str(patch)], cwd=d, check=True)
     subprocess.run(['git', 'apply', str(patch)], cwd=d, check=True)
     assert 'PRODUCT_FULLNAME=Surf\n' in (dest/files[0]).read_text()
     assert 'data_dir_basename = "surf";' in (dest/'chrome/common/chrome_paths_linux.cc').read_text()
     assert 'product_dir_name = "Surf";' in (dest/'chrome/common/chrome_paths_mac.mm').read_text()
     subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=d, check=True)
-print('PASS: pinned upstream patch application, Surf identities, and reversibility')
+    spec = importlib.util.spec_from_file_location('surf_build', ROOT/'scripts/surf.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module.SRC = dest
+    module.verify_patched_source()
+    changed = dest / 'chrome/common/chrome_paths_linux.cc'
+    changed.write_text(changed.read_text() + '\n// unrelated local modification\n')
+    try:
+        module.verify_patched_source()
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError('Source verification accepted unrelated modifications')
+print('PASS: pinned upstream patch application, Surf identities, reversibility, and rejection of unrelated source changes')

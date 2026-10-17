@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / '.local'
@@ -64,7 +65,7 @@ def preflight(_):
 def fetch(_):
     preflight(None)
     if not DEPOT.exists():
-        run(['git', 'clone', '--no-checkout', PIN['depot_tools_repository'], DEPOT])
+        run(['git', 'clone', PIN['depot_tools_repository'], DEPOT])
     if git('status', '--porcelain', cwd=DEPOT):
         raise SystemExit('depot_tools has local changes; preserve them before fetching.')
     run(['git', 'checkout', '--detach', PIN['depot_tools_revision']], cwd=DEPOT)
@@ -77,12 +78,19 @@ def fetch(_):
     config_path.write_text(config)
     # Refuse to let gclient discard Surf patches or unrelated source modifications.
     if (SRC / '.git').exists() and git('status', '--porcelain', '--untracked-files=no'):
+        marker = LOGS / 'fetch.json'
+        if (marker.exists() and json.loads(marker.read_text())['pin'] == PIN
+                and git('rev-parse', 'HEAD') == PIN['revision']):
+            verify_patched_source()
+            print('Pinned source/hooks already acquired; only recorded Surf patches are present.')
+            return
         raise SystemExit('Source is modified. Reverse only the recorded Surf patches before sync.')
     run([DEPOT / 'gclient', 'sync', '--no-history', '--nohooks', '--revision',
          'src@' + PIN['revision'], '--jobs', '8'], cwd=CHECKOUT)
     if git('rev-parse', 'HEAD') != PIN['revision']:
         raise SystemExit('Source revision does not match pin.')
     run([DEPOT / 'gclient', 'runhooks'], cwd=CHECKOUT)
+    (LOGS / 'dependency-revisions.txt').write_text(run([DEPOT / 'gclient', 'revinfo', '--actual'], cwd=CHECKOUT, capture=True))
     write_json(LOGS / 'fetch.json', {'pin': PIN, 'source_head': git('rev-parse', 'HEAD'),
                                    'dependencies': git('status', '--porcelain', '--untracked-files=no'),
                                    'completed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
@@ -105,8 +113,23 @@ def patch(_):
             run(['git', 'apply', item], cwd=SRC)
 
 
+def verify_patched_source():
+    # A temporary Git index represents exactly upstream + our patches. Comparing
+    # it to disk detects extra modifications, including edits in patched files.
+    run(['git', 'diff', '--cached', '--quiet'], cwd=SRC)
+    with tempfile.TemporaryDirectory(prefix='surf-index-') as temp:
+        check_env = env() | {'GIT_INDEX_FILE': str(Path(temp) / 'index')}
+        for command in [['git', 'read-tree', 'HEAD'],
+                        ['git', 'apply', '--cached', *map(str, patches())],
+                        ['git', 'diff', '--quiet']]:
+            subprocess.run(command, cwd=SRC, env=check_env, check=True)
+
+
 def build(args):
+    if not (LOGS / 'fetch.json').exists():
+        raise SystemExit('Run fetch successfully (including hooks) before building.')
     patch(None)
+    verify_patched_source()
     if args.target.startswith('mac') != (platform.system() == 'Darwin'):
         raise SystemExit('Build target requires its native host OS.')
     out = SRC / 'out' / ('Surf-' + args.target)
@@ -126,7 +149,8 @@ def build(args):
                   'completed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     binary = out / ('Surf.app/Contents/MacOS/Surf' if args.target.startswith('mac') else 'chrome')
     provenance['binary'] = str(binary)
-    provenance['binary_sha256'] = hashlib.file_digest(binary.open('rb'), 'sha256').hexdigest()
+    with binary.open('rb') as stream:
+        provenance['binary_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
     write_json(out / 'surf-provenance.json', provenance)
     print('Built:', binary)
 

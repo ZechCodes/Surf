@@ -98,3 +98,27 @@ Upstream references:
 - https://chromium.googlesource.com/chromium/src/+/5869fe313571d75152b77813cf0a4ee26a4e6df0/docs/mac_build_instructions.md
 - https://chromiumdash.appspot.com/releases
 - https://chromereleases.googleblog.com/search/label/Stable%20updates
+
+## Executable checks
+
+```sh
+python3 scripts/check-bootstrap.py
+python3 scripts/rehearse-update.py 155.0.8059.85
+node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome wayland .local/logs/smoke-wayland.json
+node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome x11 .local/logs/smoke-x11.json
+```
+
+The native Linux smoke uses a fresh XDG config root, **no** `--user-data-dir`,
+and checks the default Surf profile path and visible identity. It leaves default
+site-isolation policy intact, checks namespace/seccomp sandbox and renderer
+NoNewPrivs, and records a real mapped compositor window for the launched PID.
+The current native-window inspector is specific to this host's Hyprland session
+(`hyprctl clients -j`); other Linux desktop runners need an equivalent inspector.
+The `headless` option explicitly does not satisfy native UI coverage. CDP page
+screenshots show page content, not the whole browser frame.
+
+The recorded update rehearsal applies the complete patch to upstream
+155.0.8059.85 / `0e66b94549a8bd85f03fbdf189b752d6e7b63c32` with no conflicts.
+This proves patch applicability only, not a build or security review of that
+candidate. The active Linux pin remains .84, reconfirmed against ChromiumDash
+on 2026-10-17. See `evidence/update-rehearsal.json` and `security-check.json`.
