@@ -1,0 +1,24 @@
+Captured 2026-10-17T21:42:21.164537+00:00
+
+$ uname -a
+Linux the-beast 7.2.5-3-omarchy #1 SMP PREEMPT_DYNAMIC Mon, 14 Sep 2026 19:55:01 +0000 x86_64 GNU/Linux
+
+$ nproc
+32
+
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:           125Gi        51Gi        13Gi       5.6Gi        73Gi        74Gi
+Swap:          251Gi       3.7Gi       247Gi
+
+$ df -h .
+Filesystem                Size  Used Avail Use% Mounted on
+/dev/mapper/vg_data-data  800G   63G  738G   8% /home/zech/Projects
+
+$ python3 --version
+Python 3.14.7
+
+$ node --version
+v26.8.1
+
+No configured macOS runner or Xcode toolchain was supplied to this workspace.

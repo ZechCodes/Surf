@@ -1,0 +1,9 @@
+truncated: rejected (Truncated CRX)
+invalid-header: rejected (Expected CRX3)
+path-traversal: rejected (Unsafe archive path)
+absolute-path: rejected (Unsafe archive path)
+symlink: rejected (Symlinks are not expected in the extension)
+Node syntax check: passed (node --check probes/claude/runtime.mjs)
+Documentation relative-link check: passed
+runtime-system-chromium.json: zero unexpected failures; SIDE_PANEL context present; launch-to-CDP 329 ms; total 9296 ms
+runtime-cft-155.json: zero unexpected failures; SIDE_PANEL context present; launch-to-CDP 275 ms; total 10142 ms

@@ -1,0 +1,39 @@
+name: Surf desktop bootstrap
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [linux-x64, mac-arm64, mac-x64]
+        required: true
+        default: linux-x64
+permissions:
+  contents: read
+# Dedicated persistent workers must be provisioned before this workflow can run.
+# No untrusted PR runs on self-hosted machines and no release signing is implied.
+jobs:
+  build:
+    runs-on: [self-hosted, surf-build, '${{ inputs.target }}']
+    timeout-minutes: 720
+    concurrency:
+      group: surf-${{ inputs.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          clean: false
+      - name: Preflight
+        run: python3 scripts/surf.py preflight
+      - name: Fetch pinned source and toolchain
+        run: python3 scripts/surf.py fetch
+      - name: Build Surf
+        run: python3 scripts/surf.py build --target '${{ inputs.target }}' --jobs 16
+      - name: Preserve build provenance
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: surf-${{ inputs.target }}-provenance
+          path: |
+            .local/logs/
+            .local/chromium/src/out/Surf-*/surf-provenance.json
+          include-hidden-files: true

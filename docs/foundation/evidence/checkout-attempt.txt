@@ -1,0 +1,7 @@
+A shallow pinned gclient sync was started after hardware preflight.
+Stopped by SIGTERM per coordinator instruction to leave bootstrap to #5.
+No compile was attempted. No build-duration or output-size result exists.
+Partial checkout: probes/claude/.local/chromium (88 KiB at stop), .gclient + initialized src Git directory.
+Reusable depot_tools: probes/claude/.local/depot_tools
+Original sync log:
+WARNING: Your metrics.cfg file was invalid or nonexistent. A new one will be created.

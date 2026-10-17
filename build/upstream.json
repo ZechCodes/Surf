@@ -1,0 +1,9 @@
+{
+  "repository": "https://chromium.googlesource.com/chromium/src.git",
+  "version": "155.0.8059.84",
+  "revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+  "depot_tools_repository": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+  "depot_tools_revision": "d38909eb68d85b91259f4bf20fe5ebcd38461bc2",
+  "reviewed_in": "Surf task #2",
+  "release_security_recheck_required": true
+}

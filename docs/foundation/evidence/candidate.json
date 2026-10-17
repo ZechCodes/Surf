@@ -1,0 +1,37 @@
+{
+  "recorded_at": "2026-10-17T21:42:21.154699+00:00",
+  "selected": {
+    "version": "155.0.8059.84",
+    "revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+    "channel": "Stable",
+    "platform": "Linux"
+  },
+  "chromiumdash_url": "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Linux&num=1",
+  "release_announcement": "https://chromereleases.googleblog.com/2026/10/stable-channel-update-for-desktop_01886704284.html",
+  "release_date": "2026-10-15",
+  "release_security_fixes": 10,
+  "cft_download": {
+    "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.84/linux64/chrome-linux64.zip",
+    "sha256": "cf0f049892dea22e6a6db26d47ed0d7776b7158edcbec4634086633df8bafcbc",
+    "bytes": 199014491,
+    "download_extract_seconds": 21.80433760304004
+  },
+  "mac_source": {
+    "path": "build/config/mac/mac_sdk.gni",
+    "sha256": "c8d20392804889087b6737bd1ffc10fdc1845e2a7d9a4218856ef248771bc8e9",
+    "mac_deployment_target": "13.0",
+    "mac_min_system_version": "13.0",
+    "mac_sdk_official_version": "26.5",
+    "mac_sdk_official_build_version": "25F70",
+    "mac_sdk_min": "15"
+  },
+  "depot_tools_revision": "d38909eb68d85b91259f4bf20fe5ebcd38461bc2",
+  "brave": {
+    "tag_name": "v1.97.59",
+    "published_at": "2026-10-16T03:32:04Z",
+    "name": "Release v1.97.59 (Chromium 155.0.8059.85) "
+  },
+  "source_build": "not performed; coordinator directed full bootstrap to task #5",
+  "partial_checkout": "probes/claude/.local/chromium; initialized Git directory and .gclient only; no checked-out source",
+  "mac_runtime": "unverified: no macOS host/Xcode runner available"
+}

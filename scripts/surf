@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+binary="$root/.local/chromium/src/out/Surf-linux-x64/chrome"
+if [[ $(uname -s) == Darwin ]]; then
+  arch=x64
+  [[ $(uname -m) == arm64 ]] && arch=arm64
+  binary="$root/.local/chromium/src/out/Surf-mac-$arch/Surf.app/Contents/MacOS/Surf"
+fi
+exec "$binary" "$@"

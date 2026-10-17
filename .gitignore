@@ -1,0 +1,4 @@
+.rift
+.local/
+__pycache__/
+*.pyc
