@@ -69,6 +69,8 @@ def fetch(_):
     if git('status', '--porcelain', cwd=DEPOT):
         raise SystemExit('depot_tools has local changes; preserve them before fetching.')
     run(['git', 'checkout', '--detach', PIN['depot_tools_revision']], cwd=DEPOT)
+    run([DEPOT / 'ensure_bootstrap'])
+    run([DEPOT / 'python-bin/python3', '--version'])
     CHECKOUT.mkdir(parents=True, exist_ok=True)
     config = "solutions = " + repr([{'name': 'src', 'url': PIN['repository'],
         'managed': False, 'custom_deps': {}, 'custom_vars': {}}]) + '\n'

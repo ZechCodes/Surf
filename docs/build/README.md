@@ -5,7 +5,9 @@
 `build/upstream.json` locks Chromium 155.0.8059.84 at
 5869fe313571d75152b77813cf0a4ee26a4e6df0 and depot_tools at
 d38909eb68d85b91259f4bf20fe5ebcd38461bc2. Chromium DEPS pins dependency/toolchain
-revisions; gclient sync and hooks retrieve them. Acquisition uses shallow history.
+revisions; gclient sync and hooks retrieve them. The pinned depot_tools bootstrap
+explicitly installs its hermetic Python before invoking autoninja; disabling
+auto-update must not skip this bootstrap. Acquisition uses shallow history.
 The initial pin was reviewed in #2; it is not a perpetual security approval.
 
 The build engineer owns build configuration and patches. Desktop feature owners
