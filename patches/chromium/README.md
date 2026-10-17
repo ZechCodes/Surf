@@ -12,3 +12,8 @@ copy is intentionally not comprehensively rebranded in this minimal bootstrap.
 
 For each future patch add its owner, purpose, affected tests and upstream
 reconciliation plan here. Do not accumulate unrelated formatting changes.
+
+`0002-linux-desktop-id.patch` — build/bootstrap owner: default Linux desktop
+application ID `surf.desktop`, separating window grouping from installed Chromium.
+The upstream explicit CHROME_DESKTOP override remains supported. No user desktop
+configuration or default-browser registration is modified by this repository.

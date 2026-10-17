@@ -34,7 +34,9 @@ Keep the whole output directory: the executable alone lacks runtime dependencies
 `./scripts/surf` starts the compiled browser. The source patch changes the default
 profile to `$XDG_CONFIG_HOME/surf` (normally `~/.config/surf`); an explicit
 `--user-data-dir` still overrides it. Never use a Chrome/Chromium profile for Surf.
-The internal Linux executable remains `chrome` as upstream expects. Primary
+The internal Linux executable remains `chrome` as upstream expects. Its default
+desktop application ID is `surf.desktop`, so window grouping is separate from
+Chromium; no desktop shortcut or default-browser registration is installed. Primary
 product labels identify Surf; upstream copyrights and secondary prose are retained.
 Icons are still upstream development artwork. No Google API/OAuth keys are set;
 Google Sync and branded service integration are not part of this bootstrap.
@@ -107,6 +109,9 @@ python3 scripts/rehearse-update.py 155.0.8059.85
 node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome wayland .local/logs/smoke-wayland.json
 node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome x11 .local/logs/smoke-x11.json
 ```
+
+The smoke harness is prepared, pending a passing run on the built Surf binary.
+Harness checks on installed Chromium are diagnostic controls, not Surf evidence.
 
 The native Linux smoke uses a fresh XDG config root, **no** `--user-data-dir`,
 and checks the default Surf profile path and visible identity. It leaves default

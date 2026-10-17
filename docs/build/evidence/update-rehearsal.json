@@ -1,5 +1,5 @@
 {
-  "time_utc": "2026-10-17T21:54:14.184273+00:00",
+  "time_utc": "2026-10-17T21:59:31.436245+00:00",
   "current_pin": {
     "repository": "https://chromium.googlesource.com/chromium/src.git",
     "version": "155.0.8059.84",
@@ -22,6 +22,10 @@
       "url": "https://chromium.googlesource.com/chromium/src/+/0e66b94549a8bd85f03fbdf189b752d6e7b63c32/chrome/app/theme/chromium/BRANDING?format=TEXT",
       "sha256": "15ac20cb8744ebac0815961059231baefa71fd4ed3023cb2094aaf8a34ae423b"
     },
+    "chrome/common/channel_info_posix.cc": {
+      "url": "https://chromium.googlesource.com/chromium/src/+/0e66b94549a8bd85f03fbdf189b752d6e7b63c32/chrome/common/channel_info_posix.cc?format=TEXT",
+      "sha256": "916bbcb36b9d6d07631cac1b69e0ac1aa3009793ae0932417f6c17cd85e85a97"
+    },
     "chrome/common/chrome_paths_linux.cc": {
       "url": "https://chromium.googlesource.com/chromium/src/+/0e66b94549a8bd85f03fbdf189b752d6e7b63c32/chrome/common/chrome_paths_linux.cc?format=TEXT",
       "sha256": "e4d5a3c62d12f018b5e37dc86a474570ae278b36f772863802f1663e923d33cc"
@@ -35,6 +39,12 @@
     {
       "name": "0001-surf-identity.patch",
       "sha256": "28056c5dee1ba3330114a4378c2c1df33d4d69ae92ad5527d16306ddd39d2dbc",
+      "clean_apply": true,
+      "diagnostic": ""
+    },
+    {
+      "name": "0002-linux-desktop-id.patch",
+      "sha256": "ee81f3ff7a0992dfbecf5ad873aa6bf2f83092565d3531200c309070ca4cc8fc",
       "clean_apply": true,
       "diagnostic": ""
     }

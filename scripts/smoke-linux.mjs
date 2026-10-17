@@ -17,6 +17,7 @@ const args=['--no-first-run','--no-default-browser-check','--remote-debugging-pi
 // while testing the source's default profile basename (no --user-data-dir).
 const launchEnv={...process.env,XDG_CONFIG_HOME:config,CHROME_CONFIG_HOME:config,XDG_CACHE_HOME:join(config,'cache')};
 delete launchEnv.CHROME_USER_DATA_DIR;
+delete launchEnv.CHROME_DESKTOP;
 if(backend==='wayland') assert(launchEnv.WAYLAND_DISPLAY,'Wayland session required');
 if(backend==='x11') assert(launchEnv.DISPLAY,'X11 display required');
 const report={started_at:new Date().toISOString(),binary,backend,args,config,
@@ -64,6 +65,8 @@ try{
     // equivalent compositor inspection; absence must fail, not silently pass.
     const clients=JSON.parse(execFileSync('hyprctl',['clients','-j'],{encoding:'utf8'}));
     const matches=clients.filter(w=>w.pid===browser.pid);assert(matches.length,'No mapped compositor window for browser PID');
+    assert(matches.every(w=>w.mapped),'Browser window must be mapped');
+    assert(matches.every(w=>w.class.toLowerCase()==='surf'),'Window application ID must be Surf');
     assert(matches.every(w=>Boolean(w.xwayland)===(backend==='x11')),'Compositor backend mismatch');
     return matches.map(({pid,title,class:klass,xwayland,mapped,size})=>({pid,title,class:klass,xwayland,mapped,size}));
   });

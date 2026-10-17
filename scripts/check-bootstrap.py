@@ -9,8 +9,8 @@ import tempfile
 import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 PIN = json.loads((ROOT / 'build/upstream.json').read_text())
-patch = ROOT / 'patches/chromium/0001-surf-identity.patch'
-files = [line[6:] for line in patch.read_text().splitlines() if line.startswith('+++ b/')]
+patches = sorted((ROOT / 'patches/chromium').glob('*.patch'))
+files = sorted({line[6:] for patch in patches for line in patch.read_text().splitlines() if line.startswith('+++ b/')})
 with tempfile.TemporaryDirectory(prefix='surf-patch-check-') as d:
     dest = Path(d)
     subprocess.run(['git', 'init', '-q', d], check=True)
@@ -23,12 +23,15 @@ with tempfile.TemporaryDirectory(prefix='surf-patch-check-') as d:
     subprocess.run(['git', 'add', '.'], cwd=d, check=True)
     subprocess.run(['git', '-c', 'user.name=Surf test', '-c', 'user.email=surf-test@localhost',
                     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Pinned source fixture'], cwd=d, check=True)
-    subprocess.run(['git', 'apply', '--check', str(patch)], cwd=d, check=True)
-    subprocess.run(['git', 'apply', str(patch)], cwd=d, check=True)
-    assert 'PRODUCT_FULLNAME=Surf\n' in (dest/files[0]).read_text()
+    for patch in patches:
+        subprocess.run(['git', 'apply', '--check', str(patch)], cwd=d, check=True)
+        subprocess.run(['git', 'apply', str(patch)], cwd=d, check=True)
+    assert 'PRODUCT_FULLNAME=Surf\n' in (dest/'chrome/app/theme/chromium/BRANDING').read_text()
     assert 'data_dir_basename = "surf";' in (dest/'chrome/common/chrome_paths_linux.cc').read_text()
     assert 'product_dir_name = "Surf";' in (dest/'chrome/common/chrome_paths_mac.mm').read_text()
-    subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=d, check=True)
+    for patch in reversed(patches):
+        subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=d, check=True)
+    assert 'return "surf.desktop";' in (dest/'chrome/common/channel_info_posix.cc').read_text()
     spec = importlib.util.spec_from_file_location('surf_build', ROOT/'scripts/surf.py')
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     module.SRC = dest
