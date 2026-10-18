@@ -1,0 +1,11 @@
+{
+  "utc": "2026-10-18T02:45:20.281820+00:00",
+  "disk_free_bytes": 732576047104,
+  "cpu_logical": 32,
+  "machine": "Linux the-beast 7.2.5-3-omarchy #1 SMP PREEMPT_DYNAMIC Mon, 14 Sep 2026 19:55:01 +0000 x86_64 GNU/Linux",
+  "build_tree_kib": 10048360,
+  "source_dependencies_and_build_kib": 39596252,
+  "depot_tools_kib": 1163764,
+  "memory_snapshot": "MemTotal:       131781428 kB\nMemFree:        14207044 kB\nMemAvailable:   76037764 kB\nBuffers:              32 kB\nCached:         67619872 kB\nSwapCached:         6132 kB\nActive:         29984544 kB\nInactive:       70632900 kB\nActive(anon):   28739320 kB\nInactive(anon):  9547740 kB\nActive(file):    1245224 kB\nInactive(file): 61085160 kB\nUnevictable:         112 kB\nMlocked:              16 kB\nSwapTotal:      263542816 kB\nSwapFree:       254509676 kB\nZswap:                 0 kB\nZswapped:              0 kB\nDirty:             47152 kB\nWriteback:             0 kB\nAnonPages:      31492672 kB\nMapped:          1962832 kB\nShmem:           5290268 kB\nKReclaimable:    6814560 kB\nSlab:           10010928 kB\nSReclaimable:    6814560 kB\nSUnreclaim:      3196368 kB\nKernelStack:      141360 kB\nPageTables:       307996 kB\nSecPageTables:      5052 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    329433528 kB\nCommitted_AS:   78243904 kB\nVmallocTotal:   34359738367 kB\nVmallocUsed:      783472 kB\nVmallocChunk:          0 kB\nPercpu:            60160 kB\nHardwareCorrupted:     0 kB\nAnonHugePages:  15134720 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:   1187840 kB\nFilePmdMapped:     24576 kB\nCmaTotal:              0 kB\nCmaFree:               0 kB\nUnaccepted:            0 kB\nBalloon:               0 kB\nGPUActive:             0 kB\nGPUReclaim:            0 kB\nHugePages_Total:       0\nHugePages_Free:        0\nHugePages_Rsvd:        0\nHugePages_Surp:        0\nHugepagesize:       2048 kB\nHugetlb:               0 kB\nDirectMap4k:    10665540 kB\nDirectMap2M:    96180224 kB\nDirectMap1G:    27262976 kB\n",
+  "measurement_scope": "Host-wide snapshots on a shared workstation; not peak build RSS."
+}

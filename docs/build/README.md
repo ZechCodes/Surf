@@ -74,8 +74,11 @@ build. Missing hardware and credentials are explicit release gates.
 ## Costs, caches and evidence
 
 Measured before acquisition: 738 GiB free on the project filesystem, 76 GiB RAM
-available (125 GiB total), 32 logical CPUs. Reserve 300+ GiB for one checkout/build;
-actual usage and timings must replace estimates in the task evidence. Acquisition
+available (125 GiB total), 32 logical CPUs. The first Linux compile took
+4h25m47s wall time at 16 jobs. Source, dependencies and output used 37.8 GiB
+(including 9.6 GiB output); depot_tools used another 1.1 GiB. These are this
+component build's measurements, not a release-build capacity guarantee.
+Reserve 300+ GiB for one checkout/build. Acquisition
 refuses to start with less than 150 GiB free. A full build can take hours. Keep
 `.local/chromium`, `.local/depot_tools`, and output directories on persistent SSD.
 Do not cache profiles or credentials. Never upload the entire source/output tree
@@ -88,8 +91,9 @@ with shell `pipefail` and `tee .local/logs/<stage>.log`. A fetch success is not 
 build success. A compiled binary is not native UI, sandbox or extension evidence.
 The compatibility command is in `probes/claude/README.md`; point it at the newly
 built `chrome`, never the reference Chrome for Testing artifact. That probe is
-Linux headless evidence only. Wayland and X11 headed launch/sandbox checks and
-macOS native execution remain required before claiming task #5 passes.
+Linux headless evidence only. Wayland and X11-through-XWayland headed checks
+passed on the recorded host; macOS native execution remains required before
+claiming task #5 passes. See `evidence/linux-x64/README.md` for exact scope.
 
 ## Upstream updates and security
 
@@ -122,8 +126,9 @@ node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome wayla
 node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome x11 .local/logs/smoke-x11.json
 ```
 
-The smoke harness is prepared, pending a passing run on the built Surf binary.
-Harness checks on installed Chromium are diagnostic controls, not Surf evidence.
+The smoke harness passed on the built and packaged Surf binary on this host,
+including both headed backends and headless CI checks. Harness checks on
+installed Chromium remain diagnostic controls, not Surf evidence.
 
 The native Linux smoke uses a fresh XDG config root, **no** `--user-data-dir`,
 and checks the default Surf profile path and visible identity. It leaves default
@@ -131,7 +136,9 @@ site-isolation policy intact, checks namespace/seccomp sandbox and renderer
 NoNewPrivs, and records a real mapped compositor window for the launched PID.
 The current native-window inspector is specific to this host's Hyprland session
 (`hyprctl clients -j`); other Linux desktop runners need an equivalent inspector.
-The `headless` option explicitly does not satisfy native UI coverage. CDP page
+The `headless` option checks upstream's temporary `surf-headless/scoped_dir*`
+profile behavior and explicitly does not satisfy native UI coverage. It does
+not replace the headed default `surf/Default` profile assertion. CDP page
 screenshots show page content, not the whole browser frame.
 
 The recorded update rehearsal applies the complete patch to upstream

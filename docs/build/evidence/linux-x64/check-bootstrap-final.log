@@ -1,0 +1,5 @@
++ git diff --cached --quiet
++ git rev-parse --git-path index
++ git diff --cached --quiet
++ git rev-parse --git-path index
+PASS: pinned upstream patch application, Surf identities, reversibility, and rejection of unrelated source changes

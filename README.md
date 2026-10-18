@@ -2,8 +2,10 @@
 
 Surf starts from full upstream Chromium with a small reviewed patch set. This
 repository owns the overlay, pinned build inputs, scripts and evidence. The
-initial source build and macOS execution are pending; the evidence imported
-from task #2 measures reference binaries, not a built Surf application.
+Linux source build passes native Wayland and X11-via-XWayland smoke checks and
+the reviewed Claude compatibility probe. [Built-Surf evidence](docs/build/evidence/linux-x64/README.md)
+records the exact artifact and limits. macOS execution remains unvalidated.
+Evidence imported from task #2 measures reference binaries separately.
 
 ```sh
 python3 scripts/surf.py preflight

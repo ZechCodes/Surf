@@ -1,0 +1,9 @@
+{
+  "archive": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/surf-linux-x64-155.0.8059.84-91b0e2dd2554.tar.gz",
+  "sha256": "e8fb33f9408388b7b02095fcfc2da1aeb750bbe07b440d75223950d6686aac80",
+  "archive_bytes": 467551248,
+  "runtime_files": 5301,
+  "runtime_bytes": 1359509192,
+  "source_revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+  "overlay_commit": "91b0e2dd255479d85d6fa4f6a0e5309fa922d0bd"
+}

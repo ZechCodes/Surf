@@ -1,0 +1,26 @@
+{
+  "pin": {
+    "repository": "https://chromium.googlesource.com/chromium/src.git",
+    "version": "155.0.8059.84",
+    "revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+    "depot_tools_repository": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+    "depot_tools_revision": "d38909eb68d85b91259f4bf20fe5ebcd38461bc2",
+    "reviewed_in": "Surf task #2",
+    "release_security_recheck_required": true
+  },
+  "overlay_commit": "b4b9929af1cb59855aea6ca413eb1dd2091af645",
+  "overlay_dirty": false,
+  "platform": "Linux-7.2.5-3-omarchy-x86_64-with-glibc2.44",
+  "target": "linux-x64",
+  "jobs": 16,
+  "elapsed_build_seconds": 15939.63,
+  "gn_args": "# Developer bootstrap; not a signed release configuration.\nis_debug = false\nis_component_build = true\nis_official_build = false\nis_chrome_branded = false\nsymbol_level = 0\nblink_symbol_level = 0\nv8_symbol_level = 0\nchrome_pgo_phase = 0\nuse_remoteexec = false\nuse_siso = false\n# No Google service credentials or Google Sync dependency.\ngoogle_api_key = \"\"\ngoogle_default_client_id = \"\"\ngoogle_default_client_secret = \"\"\ntarget_os = \"linux\"\ntarget_cpu = \"x64\"\nuse_sysroot = true\n",
+  "patch_sha256": {
+    "0001-surf-identity.patch": "28056c5dee1ba3330114a4378c2c1df33d4d69ae92ad5527d16306ddd39d2dbc",
+    "0002-linux-desktop-id.patch": "ee81f3ff7a0992dfbecf5ad873aa6bf2f83092565d3531200c309070ca4cc8fc"
+  },
+  "source_diff": "chrome/app/chromium_strings.grd     | 10 +++++-----\n chrome/app/theme/chromium/BRANDING  | 10 +++++-----\n chrome/common/channel_info_posix.cc |  2 +-\n chrome/common/chrome_paths_linux.cc |  2 +-\n chrome/common/chrome_paths_mac.mm   |  2 +-\n 5 files changed, 13 insertions(+), 13 deletions(-)",
+  "completed_utc": "2026-10-18T02:38:29Z",
+  "binary": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/chromium/src/out/Surf-linux-x64/chrome",
+  "binary_sha256": "bbe3916ea2bc04fa0d83b7c606f6cb1c617b1a26c263be76bf044bb2bec0bff8"
+}

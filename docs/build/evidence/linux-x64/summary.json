@@ -1,0 +1,64 @@
+{
+  "recorded_utc": "2026-10-18T02:46:57.896640+00:00",
+  "status": "Linux validated; macOS blocked on native runner/Xcode",
+  "source_version": "155.0.8059.84",
+  "source_revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+  "built_overlay_commit": "91b0e2dd255479d85d6fa4f6a0e5309fa922d0bd",
+  "build_invocations": {
+    "initial_from_workspace_root": "bash -o pipefail -c '{ time python3 -u Surf/scripts/surf.py build --target linux-x64 --jobs 16; } 2>&1 | tee Surf/.local/logs/build-linux-x64.log'",
+    "title_fix_from_repository": "bash -o pipefail -c '{ time python3 -u scripts/surf.py build --target linux-x64 --jobs 16; } 2>&1 | tee .local/logs/build-linux-x64-title-fix.log'"
+  },
+  "full_build_wall_seconds": 15947.337,
+  "full_ninja_seconds": 15939.63,
+  "title_fix_wall_seconds": 48.945,
+  "title_fix_ninja_seconds": 41.22,
+  "fetch_completed_utc": "2026-10-17T22:10:01Z",
+  "dependency_inventory_entries": 249,
+  "dependency_inventory_sha256": "262bd8d9b45db2a2fb521aac2f73fb7eaa3fd2d3fc9b920fc7fa5876dd14f235",
+  "runtime_entries_verified_after_extraction": 5301,
+  "native_backends": [
+    "Wayland on Hyprland",
+    "X11 through XWayland on Hyprland"
+  ],
+  "headless_scope": "CI identity/security only; default upstream temporary surf-headless profile; not native UI coverage",
+  "claude_scope": "Unmodified retained 1.0.101 package, unpacked original ID; API/permission checks and synthetic native host; PKCE navigation only, no completed authentication",
+  "macos": "Required; no available native Mac/Xcode runner identified; mac-arm64/mac-x64 configuration prepared but neither executed",
+  "ci": "Workflow YAML parsed; actual self-hosted CI execution not performed; workers not provisioned",
+  "retained_logs": {
+    "fetch.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/fetch.log",
+      "bytes": 8617,
+      "sha256": "617ed8396e660fa9edfffb3d4350b64f6f275033f93f25a0cb483f4530679a25"
+    },
+    "build-integrity-first-attempt.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/build-integrity-first-attempt.log",
+      "bytes": 1758,
+      "sha256": "e464ef3cdf5964afa0518a2d3fc694cc92dabc7e6a5a550cd1ae9569ae1f1729"
+    },
+    "build-before-depot-bootstrap.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/build-before-depot-bootstrap.log",
+      "bytes": 2552,
+      "sha256": "0db1fd393e90102e504617a339eff61041ced46fe71eca7cd8166cd2f14556e2"
+    },
+    "build-linux-x64.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/build-linux-x64.log",
+      "bytes": 5149201,
+      "sha256": "19a61f7af99466cd4fa92a3d776ddece96273327c65aec1afc6c3c35936e71be"
+    },
+    "build-linux-x64-title-fix.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/build-linux-x64-title-fix.log",
+      "bytes": 23426,
+      "sha256": "428e31a4c91569fdcb8f75832507a00cd0c8bb0f60806b7acffbd7e0e072f779"
+    },
+    "check-bootstrap-final.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/check-bootstrap-final.log",
+      "bytes": 237,
+      "sha256": "6d7918c4f8c2bf2ab3afeff5f215a8681350b145ab5243012cba4c94e5b950f0"
+    },
+    "rehearsal-final.log": {
+      "path": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/logs/rehearsal-final.log",
+      "bytes": 2841,
+      "sha256": "1654e3febbb4d0be5684dd2a6ebd12c41ddc47c1e350360dab98eb5c4790f62b"
+    }
+  }
+}

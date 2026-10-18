@@ -1,0 +1,410 @@
+{
+  "started_at": "2026-10-18T02:45:04.248Z",
+  "binary": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome",
+  "args": [
+    "--headless=new",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-debugging-pipe",
+    "--site-per-process",
+    "--enable-automation",
+    "--user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU",
+    "--load-extension=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/extension-c903bbd649dd-zj8olhh3",
+    "about:blank"
+  ],
+  "profile_policy": "new empty directory; no account data imported",
+  "checks": {
+    "identity_and_apis": {
+      "id": "fcoeoabgfenejglbffodgkkbkcdhcgfn",
+      "version": "1.0.101",
+      "redirect": "https://fcoeoabgfenejglbffodgkkbkcdhcgfn.chromiumapp.org/",
+      "platform": {
+        "arch": "x86-64",
+        "os": "linux"
+      },
+      "apis": {
+        "sidePanel": "object",
+        "storage": "object",
+        "scripting": "object",
+        "debugger": "object",
+        "tabGroups": "object",
+        "tabs": "object",
+        "alarms": "object",
+        "notifications": "object",
+        "webNavigation": "object",
+        "declarativeNetRequest": "object",
+        "offscreen": "object",
+        "downloads": "object",
+        "identity": "object",
+        "system": "undefined"
+      },
+      "permissions": {
+        "origins": [
+          "<all_urls>",
+          "https://*.claude.ai/*",
+          "https://claude.ai/*"
+        ],
+        "permissions": [
+          "activeTab",
+          "alarms",
+          "debugger",
+          "downloads",
+          "identity",
+          "nativeMessaging",
+          "notifications",
+          "storage",
+          "tabs",
+          "unlimitedStorage",
+          "webNavigation",
+          "tabGroups",
+          "scripting",
+          "declarativeNetRequestWithHostAccess",
+          "offscreen",
+          "sidePanel"
+        ]
+      },
+      "nativeMessaging": "function"
+    },
+    "operations": {
+      "tabs.create": {
+        "ok": true,
+        "value": {
+          "id": 879885217
+        }
+      },
+      "storage.local": {
+        "ok": true,
+        "value": {
+          "surfProbe": "roundtrip"
+        }
+      },
+      "storage.session": {
+        "ok": true,
+        "value": {
+          "surfProbe": "roundtrip"
+        }
+      },
+      "storage.managed": {
+        "ok": true,
+        "value": {}
+      },
+      "scripting.executeScript": {
+        "ok": true,
+        "value": [
+          {
+            "documentId": "9569D3D7406CF119F1F209147FA132FA",
+            "frameId": 0,
+            "result": {
+              "origin": "https://example.com",
+              "title": "Example Domain"
+            }
+          }
+        ]
+      },
+      "tabGroups": {
+        "ok": true,
+        "value": {
+          "collapsed": false,
+          "color": "blue",
+          "id": 506956125,
+          "shared": false,
+          "title": "Surf probe",
+          "windowId": 879885215
+        }
+      },
+      "debugger": {
+        "ok": true,
+        "value": {
+          "result": {
+            "type": "string",
+            "value": "Example Domain"
+          }
+        }
+      },
+      "alarms": {
+        "ok": true,
+        "value": {
+          "name": "surf-probe",
+          "persistAcrossSessions": true,
+          "scheduledTime": 1792291572745.927
+        }
+      },
+      "DNR.sessionRules": {
+        "ok": true,
+        "value": [
+          {
+            "action": {
+              "requestHeaders": [
+                {
+                  "header": "User-Agent",
+                  "operation": "set",
+                  "value": "claude-browser-extension/1.0.101 (external) Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36 "
+                },
+                {
+                  "header": "anthropic-client-platform",
+                  "operation": "set",
+                  "value": "claude_browser_extension"
+                },
+                {
+                  "header": "anthropic-client-version",
+                  "operation": "set",
+                  "value": "1.0.101"
+                }
+              ],
+              "type": "modifyHeaders"
+            },
+            "condition": {
+              "resourceTypes": [
+                "xmlhttprequest",
+                "other"
+              ],
+              "urlFilter": "https://api.anthropic.com/*"
+            },
+            "id": 1,
+            "priority": 1
+          }
+        ]
+      },
+      "sidePanel.setOptions": {
+        "ok": true,
+        "value": {
+          "enabled": true,
+          "path": "sidepanel.html",
+          "tabId": 879885217
+        }
+      },
+      "sidePanel.open": {
+        "ok": false,
+        "error": "Error: `sidePanel.open()` may only be called in response to a user gesture."
+      },
+      "offscreen": {
+        "ok": true,
+        "value": {
+          "active": true
+        }
+      },
+      "downloads.search": {
+        "ok": true,
+        "value": []
+      },
+      "webNavigation.getAllFrames": {
+        "ok": true,
+        "value": [
+          {
+            "documentId": "9569D3D7406CF119F1F209147FA132FA",
+            "documentLifecycle": "active",
+            "errorOccurred": false,
+            "frameId": 0,
+            "frameType": "outermost_frame",
+            "parentFrameId": -1,
+            "processId": 10,
+            "url": "https://example.com/"
+          }
+        ]
+      },
+      "notifications.permission": {
+        "ok": true,
+        "value": "granted"
+      },
+      "nativeMessaging.absentHost": {
+        "ok": true,
+        "value": {
+          "error": "Specified native messaging host not found."
+        }
+      },
+      "nativeMessaging.syntheticRoundtrip": {
+        "ok": true,
+        "value": {
+          "type": "pong",
+          "probe": "surf-roundtrip"
+        }
+      },
+      "contexts": {
+        "ok": true,
+        "value": [
+          {
+            "contextId": "4f1b1148-96ba-4455-a80f-aaf6c8bdf5a4",
+            "contextType": "BACKGROUND",
+            "frameId": -1,
+            "incognito": false,
+            "tabId": -1,
+            "windowId": -1
+          },
+          {
+            "contextId": "96f2d396-cc95-4473-8d12-b3164ca4acac",
+            "contextType": "OFFSCREEN_DOCUMENT",
+            "documentId": "939FFD1A3C54040A5163A5A720D18EA3",
+            "documentOrigin": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn",
+            "documentUrl": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/offscreen.html",
+            "frameId": 0,
+            "incognito": false,
+            "tabId": -1,
+            "windowId": -1
+          }
+        ]
+      }
+    },
+    "side_panel_immediate_gesture": {
+      "opened": false,
+      "error": "Error: `sidePanel.open()` may only be called in response to a user gesture."
+    },
+    "panel_contexts": [
+      {
+        "contextId": "a8440e09-b777-4552-8f78-fcc8e4a854e0",
+        "contextType": "SIDE_PANEL",
+        "documentId": "E7A51DAE0E9B218C89CB9236DB133EF2",
+        "documentOrigin": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn",
+        "documentUrl": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/sidepanel.html",
+        "frameId": 0,
+        "incognito": false,
+        "tabId": -1,
+        "windowId": -1
+      }
+    ],
+    "panel_document": {
+      "title": "Claude for Chrome",
+      "text": "Log in\n\nClaude in Chrome is available to\nall paid plan subscribers\n\nLog in"
+    },
+    "side_panel_trusted_click": {
+      "opened": true
+    },
+    "login_navigation": [
+      {
+        "origin": "https://claude.ai",
+        "path": "/oauth/authorize",
+        "query_keys": [
+          "client_id",
+          "response_type",
+          "scope",
+          "redirect_uri",
+          "state",
+          "code_challenge",
+          "code_challenge_method"
+        ],
+        "client_id": "dae2cad8-15c5-43d2-9046-fcaecc135fa4",
+        "redirect_uri": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/oauth_callback.html",
+        "code_challenge_method": "S256"
+      },
+      {
+        "origin": "https://claude.ai",
+        "path": "/oauth/authorize",
+        "query_keys": [
+          "client_id",
+          "response_type",
+          "scope",
+          "redirect_uri",
+          "state",
+          "code_challenge",
+          "code_challenge_method"
+        ],
+        "client_id": "dae2cad8-15c5-43d2-9046-fcaecc135fa4",
+        "redirect_uri": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/oauth_callback.html",
+        "code_challenge_method": "S256"
+      }
+    ],
+    "sandbox": "Sandbox Status\nLayer 1 Sandbox\tNamespace\nPID namespaces\tYes\nNetwork namespaces\tYes\nSeccomp-BPF sandbox\tYes\nSeccomp-BPF sandbox supports TSYNC\tYes\nPtrace Protection with Yama LSM (Broker)\tYes\nPtrace Protection with Yama LSM (Non-broker)\tNo\n\nYou are adequately sandboxed.",
+    "site_isolation": "Process Internals\nGeneral Info\nSite Isolation\nFrame Trees\nSite Isolation\nSite Isolation mode: Site Per Process\nThe following origins are isolated by default for all users (3 total). A description of how each origin was activated is provided in parentheses.\nhttps://accounts.google.com (Built-in)\nhttps://chrome.google.com (Built-in)\nhttps://chromewebstore.google.com (Built-in)",
+    "process_security": [
+      {
+        "command": "3332229 3332216 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --headless=new --no-first-run --no-default-browser-check --remote-debugging-pipe --site-per-process --enable-automation --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --load-extension=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/extension-c903bbd649dd-zj8olhh3 --noerrdialogs --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl about:blank",
+        "status": "Name:\tchrome\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332272 3332229 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=zygote --no-zygote-sandbox --headless=new --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --no-first-run --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332273 3332229 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=zygote --headless=new --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --no-first-run --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332308 3332273 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=zygote --headless=new --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --no-first-run --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332331 3332272 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=gpu-process --gpu-recent-crash-count=0 --headless=new --ozone-platform=headless --use-angle=swiftshader-webgl --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --gpu-preferences=YAAAAAAAAAAgAAAEAAAAAAAAAAAAAGAASAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAMAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAIAAAAAAAAAA== --shared-files --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=3301350130500828831",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332333 3332229 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --use-angle=swiftshader-webgl --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=4090624854961921812",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t0\nSeccomp_filters:\t0"
+      },
+      {
+        "command": "3332360 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=utility --use-angle=swiftshader-webgl --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=4879899579423014793",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332386 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --top-chrome-webui --gpu-client-id=5 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --disallow-v8-feature-flag-overrides --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=5 --gpu-channel-request-start-time-ticks=990801846545 --launch-time-ticks=990801849360 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=2051503297880066561",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332415 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=6 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=6 --gpu-channel-request-start-time-ticks=990802105574 --launch-time-ticks=990802118165 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=2840778022341159542",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332459 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=8 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --extension-process --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=8 --gpu-channel-request-start-time-ticks=990802443053 --launch-time-ticks=990802444906 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=4419327471263345504",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332460 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=9 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --extension-process --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=9 --gpu-channel-request-start-time-ticks=990802463243 --launch-time-ticks=990802464745 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=5208602195724438485",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332498 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=10 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=10 --gpu-channel-request-start-time-ticks=990803073765 --launch-time-ticks=990803077342 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=2380205914181490253",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332506 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=11 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=11 --gpu-channel-request-start-time-ticks=990803150604 --launch-time-ticks=990803151788 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=3169480638642583234",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332523 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=12 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=12 --gpu-channel-request-start-time-ticks=990803302604 --launch-time-ticks=990803304727 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=3958755363103676215",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332592 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=14 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=14 --gpu-channel-request-start-time-ticks=990804644603 --launch-time-ticks=990804646664 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=1919633806021820964",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332770 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=16 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=16 --gpu-channel-request-start-time-ticks=990807401218 --launch-time-ticks=990807403207 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=3498183254944006926",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3332955 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=19 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=19 --gpu-channel-request-start-time-ticks=990811720428 --launch-time-ticks=990811722894 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=2248336422323244656",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3333034 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=21 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=21 --gpu-channel-request-start-time-ticks=990812952509 --launch-time-ticks=990812954690 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=3826885871245430618",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3333046 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=22 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=22 --gpu-channel-request-start-time-ticks=990813013228 --launch-time-ticks=990813014639 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=4616160595706523599",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "command": "3333090 3332308 /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --type=renderer --gpu-client-id=23 --crashpad-handler-pid=3332264 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/probes/claude/.local/profile-oEcxOU --change-stack-guard-on-fork=enable --enable-automation --remote-debugging-pipe --ozone-platform=headless --disable-gpu-compositing --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=23 --gpu-channel-request-start-time-ticks=990813851165 --launch-time-ticks=990813852384 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,7046839263369414305,10550597905967924294,262144 --disable-features=PaintHolding --variations-seed-version --pseudonymization-salt-handle=7,i,12643871785550806864,3973207328304236646,4 --trace-process-track-uuid=1787764314163575367",
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      }
+    ]
+  },
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/155.0.8059.84",
+    "revision": "@0000000000000000000000000000000000000000",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+    "jsVersion": "15.5.35.25"
+  },
+  "launch_to_cdp_ms": 2666,
+  "worker": {
+    "targetId": "EDFB21C49721C1EF11A1C9A141914245",
+    "type": "service_worker",
+    "title": "Service Worker chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/service-worker-loader.js",
+    "url": "chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/service-worker-loader.js",
+    "attached": false,
+    "canAccessOpener": false,
+    "browserContextId": "6BC781CC2A37167A8FA8A7CE58153938"
+  },
+  "unexpected_failures": [],
+  "outcome": "completed",
+  "elapsed_ms": 15540
+}

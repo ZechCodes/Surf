@@ -1,0 +1,18 @@
+# Developer bootstrap; not a signed release configuration.
+is_debug = false
+is_component_build = true
+is_official_build = false
+is_chrome_branded = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+chrome_pgo_phase = 0
+use_remoteexec = false
+use_siso = false
+# No Google service credentials or Google Sync dependency.
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+target_os = "linux"
+target_cpu = "x64"
+use_sysroot = true

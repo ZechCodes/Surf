@@ -1,7 +1,7 @@
 // Native Linux smoke: isolated default-profile root, product, process and window evidence.
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync} from 'node:fs';
-import {dirname, resolve, join} from 'node:path';
+import {dirname, resolve, join, relative} from 'node:path';
 import {createServer} from 'node:http';
 import assert from 'node:assert/strict';
 const [binaryArg, backend, outputArg] = process.argv.slice(2);
@@ -45,7 +45,16 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 try{
   report.browser=await send('Browser.getVersion');
   await check('profile_and_identity',async()=>{const p=await page('chrome://version');const body=await text(p.sessionId);report.observations.version=body;
-    assert(body.includes(join(config,'surf','Default')), 'Default profile must be under isolated config/surf/Default');
+    if(backend==='headless'){
+      // Upstream headless_mode_init.cc creates a unique temporary profile
+      // beneath the default product directory plus "-headless".
+      const profile=body.match(/^Profile Path\s+(.+)$/m)?.[1];
+      assert(profile,'Profile path must be reported');
+      assert(/^scoped_dir[^/]+\/Default$/.test(relative(join(config,'surf-headless'),profile)),
+        'Headless profile must be isolated under config/surf-headless/scoped_dir*/Default');
+    }else{
+      assert(body.includes(join(config,'surf','Default')), 'Default profile must be under isolated config/surf/Default');
+    }
     assert(/\bSurf\b/.test(body),'Product identity must include Surf');
     const image=await send('Page.captureScreenshot',{format:'png'},p.sessionId);writeFileSync(output+'.version.png',Buffer.from(image.data,'base64'));return body;});
   await check('sandbox',async()=>{const p=await page('chrome://sandbox'),body=await text(p.sessionId);report.observations.sandbox=body;

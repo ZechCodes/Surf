@@ -1,0 +1,9 @@
+[3332229:3332229:1017/224506.261629:ERROR:ui/base/cursor/cursor_factory.cc:98] Not implemented reached in virtual void ui::CursorFactory::ObserveThemeChanges(). 
+[3332229:3332319:1017/224512.947776:ERROR:google_apis/gcm/engine/registration_request.cc:291] Registration response error message: PHONE_REGISTRATION_ERROR
+[3332229:3332319:1017/224512.948372:ERROR:google_apis/gcm/engine/registration_request.cc:291] Registration response error message: PHONE_REGISTRATION_ERROR
+[3332229:3332319:1017/224512.954283:ERROR:google_apis/gcm/engine/registration_request.cc:291] Registration response error message: PHONE_REGISTRATION_ERROR
+[3332229:3332229:1017/224515.530069:ERROR:ui/ozone/public/platform_screen.cc:40] Not implemented reached in virtual std::unique_ptr<PlatformScreen::PlatformScreenSaverSuspender> ui::PlatformScreen::SuspendScreenSaver(). 
+[3332331:3332331:1017/224515.815191:ERROR:gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc:1204] []Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+[3332331:3332331:1017/224515.841190:ERROR:gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc:1204] []Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.
+[3332331:3332331:1017/224516.036810:ERROR:gpu/command_buffer/service/gl_utils.cc:431] [.WebGL-0x2d94068c7e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+[3332331:3332331:1017/224516.113900:ERROR:gpu/command_buffer/service/gl_utils.cc:431] [.WebGL-0x2d94068c7e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels

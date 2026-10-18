@@ -1,0 +1,51 @@
+{
+  "clang": {
+    "command": [
+      "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/chromium/src/third_party/llvm-build/Release+Asserts/bin/clang++",
+      "--version"
+    ],
+    "output": "clang version 24.0.0git (https://chromium.googlesource.com/a/external/github.com/llvm/llvm-project 86922d51225db089fffb99475eefc4904f79e3c8)\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/chromium/src/third_party/llvm-build/Release+Asserts/bin"
+  },
+  "gn": {
+    "command": [
+      "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/chromium/src/buildtools/linux64/gn",
+      "--version"
+    ],
+    "output": "2562 (cfcd774b98f3)"
+  },
+  "ninja": {
+    "command": [
+      "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/chromium/src/third_party/ninja/ninja",
+      "--version"
+    ],
+    "output": "1.12.1"
+  },
+  "depot_python": {
+    "command": [
+      "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/depot_tools/python-bin/python3",
+      "--version"
+    ],
+    "output": "Python 3.11.8"
+  },
+  "node": {
+    "command": [
+      "node",
+      "--version"
+    ],
+    "output": "v26.8.1"
+  },
+  "host_python": {
+    "command": [
+      "python3",
+      "--version"
+    ],
+    "output": "Python 3.14.7"
+  },
+  "git": {
+    "command": [
+      "git",
+      "--version"
+    ],
+    "output": "git version 2.55.0"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "started_at": "2026-10-18T02:45:56.133Z",
+  "binary": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome",
+  "backend": "headless",
+  "args": [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-debugging-pipe",
+    "--enable-automation",
+    "--headless=new",
+    "about:blank"
+  ],
+  "config": "/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/smoke/config-0cRIAF",
+  "evidence_scope": "headless only",
+  "checks": {
+    "profile_and_identity": "The Chromium Authors\nCopyright 2026 The Chromium Authors. All rights reserved.\nSurf\t155.0.8059.84 (Developer Build) (x86_64) \nRevision\t0000000000000000000000000000000000000000-0000000000000000000000000000000000000000\nOS\tLinux\nJavaScript\tV8 15.5.35.25\nUser Agent\tMozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36\nCommand Line\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --no-first-run --no-default-browser-check --remote-debugging-pipe --enable-automation --headless=new --incognito --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/smoke/config-0cRIAF/surf-headless/scoped_dirPoGckJ --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl --flag-switches-begin --flag-switches-end about:blank\nExecutable Path\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome\nProfile Path\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/smoke/config-0cRIAF/surf-headless/scoped_dirPoGckJ/Default\nVariations Source\tfield-trial-config\nVariations Seed Type\tNull\nCommand-line Variations\teyJkaXNhYmxlLWZlYXR1cmVzIjoiQWNjZXNzaWJpbGl0eVBlcmZvcm1hbmNl...\t\nActive Variations\t1db03297-3f4a17df\n6c9bc01b-3f4a17df\nc203d55b-3f4a17df\na66dbd64-71c38a98\n1e11dbbb-3f4a17df\n832e9e2-3f4a17df\n89986dbe-3f01b610\n75251bde-3d47f4f4\nfbf04c3e-3f4a17df\nf7adf49b-3f4a17df\nb13ca3d9-84f6cff8\n171eed38-3f4a17df\n6f87b0c-3f4a17df\n5d6e19f0-3d47f4f4\n5d43ba47-3f4a17df\n3fcef0b9-3f4a17df\n9f488d92-3f4a17df\n47a0a3b2-3f4a17df\n63ef0138-3f4a17df\naf00e384-3f4a17df\n8f80c10-78198108\na4ca7cb1-3f4a17df\n9a26d980-13a3e431\nda968c94-3f4a17df\nae727645-d13781e7\nb0f4d712-3f4a17df\n99fb13df-c3c0f822\nba1f9add-3f4a17df\ncdc6dc11-e921803b\n92b406bd-3f4a17df\ne51c83b-dc4755e5\nfbde1821-3f4a17df\nfb92da45-3f4a17df\nd6ad7f9a-a9080253\n9507cc99-f2018abe\nc2bfaa56-3f4a17df\n797fe373-3f4a17df\nb0b483da-3f4a17df\n17a43872-3f4a17df\ne4d43646-3f4a17df\nf7d06457-e9d42fcd\nd512da3a-513c429d\nfd36b611-c64b7b92\n63f121e7-3f4a17df\n25127394-3f4a17df\n4b86e77-9609086\na34be965-3f4a17df\n8e887d5e-3f4a17df\n18b8e9fd-3f4a17df\nff1e0777-3f4a17df\nd096ab89-97a6d585\neb689255-3f4a17df\nb127f8bf-3f4a17df\n153d998a-53b1d3ec\n4dc2f223-3f4a17df\nf314f5b9-a2b13a7f\nb5c2948-84db5eb1\n531e1626-4513f3bf\n352f87df-3f4a17df\n820f17d2-e484eeec\n40debc11-3f4a17df\n44666d99-3d47f4f4\nb1b6eab0-381bdb0c\ne22763c8-b8554d7a\nf914376f-3f4a17df\n21e47f2a-3f4a17df\nea0e1b65-3f4a17df\ne14ee5ee-c6d6098d\nfd051c38-3f4a17df\n10d22e00-3f4a17df\nc5c172fe-443695d8\n284a13f5-3f4a17df\n8f9d758f-f0fa2256\n73f2ea1f-7fe57363\n38b96156-3f4a17df\n47b4cae6-3f4a17df\n35c106c9-3f4a17df\n639ee5d3-3f4a17df\n7dcaa2cd-3f4a17df\n186230f2-3f4a17df\nf6f5c542-3f4a17df\n5e05ef36-3f4a17df\n18324944-3f4a17df\ne05af48e-98e5f619\n66ac3cfc-47d2cc8b\n4cde0e9a-47d2cc8b\n537bb749-bde19a1e\nc1ba72d5-6d77353e\ne6b64dd3-3f4a17df\n305240ad-3f4a17df\n6a64ab7e-d0b22900\n3b02c079-3f4a17df\n54b15be4-e3ec50a6\nbd6dd170-b5b075b6\na028f288-d24710ce\n350559e5-3f4a17df\n91cba98-b3b3bb94\n6a6ab26-faa329bf\n7515e6ea-3f4a17df\n92ee5c9-a2abbf9f\n9d5ecd8d-ca7d8d80\n493cac11-3f4a17df\n3299018c-3f4a17df\nc0a2fd9b-3d47f4f4\n3e15bfc6-3f4a17df\n310c8bf2-3f4a17df\n6e4912ad-3f4a17df\ned102d29-3f4a17df\n4b781a51-23ee7c7b\n67dae843-3f4a17df\na0d52722-3f4a17df\nf980930-642c19ed\n8f4b3221-3f4a17df\n779782d3-3f4a17df\n1e12d864-94f75473\n635e5df5-3f4a17df\nefd40742-3f4a17df\nef3132a9-3f4a17df\n7ccab089-3f4a17df\ne770b78e-3f4a17df\nf4159b43-3f4a17df\n151258bf-3f4a17df\n5dfc4774-3f4a17df\n3e672fd9-e109e63f\n1db33038-3f4a17df\n7b328958-3f4a17df\n3c978b59-3f4a17df\n3d3f8872-3f4a17df\n9cf6c713-7585e9f1\nbab9965f-76c70532\nf181271f-4d066f7c\n78049c75-111140a5\n46294e3b-3f4a17df\n6ddea229-6ddea229\n6678bb8a-ef96dc7c\n1eb4d00c-3f4a17df\n68d69905-3f4a17df\n609ae08f-3f4a17df\n2e7369a1-4aceb943\nf6264095-c3f8eab0\nf42905ff-3f4a17df\n210f81c-3f4a17df\n2faf225b-3f4a17df\nc17129bb-3f4a17df\n4369f1a2-3f4a17df\n4146cc26-775f6248\ne9844d40-3f4a17df\nd1ae5bf4-3f4a17df\n15d1b2d8-3f4a17df\n7ca2dd7e-3f4a17df\n8ba22946-3f4a17df\n55cc39e1-3f4a17df\n70404afa-803f8fc4\neac788b4-77795d80\n8643cb65-cf4f6ead\nc1e2f598-3f4a17df\nc823d1e9-3d47f4f4\n36860c1b-3f4a17df\n7262ef2c-140d00b2\n7aff0564-1edfaeb9\nb4c2bd17-23db2647\n6ec84df5-3f4a17df\n9e5c75f1-30e1b12b\n26c22eba-3f4a17df\n501f3de4-3f4a17df\n4d625646-3f4a17df\n9f0fccc2-3f4a17df\nde8d7cc4-2f233952\n653a09ee-b82de543\nc7af5641-3f4a17df\n2394f90f-ecc8f8cf\nd5f746a4-39aaf314\n6eb9a8f-3f4a17df\n5199db31-f0c504d5\n260bef7d-9973a429\n56aa5797-e5fec5a6\n73d480d9-3f4a17df\n265c01cc-265c01cc\n70640dfa-3f4a17df\nb252442a-3f4a17df\na008700b-4593a253\ne2d38844-3f4a17df\nda493d3c-3f4a17df\n72bafd3e-cdb4c186\nc290aefb-d8d91f8f\nf659c5ca-3f4a17df\na29130c-3f4a17df\nf3ed486d-3f4a17df\nb3c54bb3-88fcaf7d\n4076100b-3f4a17df\n8c162025-3d47f4f4\n9f8a0fd2-b4a3cd0c\n4354ea6d-3f4a17df\n3ac9fcb9-3f4a17df\n959459a8-3f4a17df\nb706019d-3f4a17df\nb76b514f-3ac589b9\n56c4f1cd-8c7df51c\n23a3e365-3f4a17df\n36f9655f-d14604de\n8f418b04-299bae22\nd3566fbd-c6f74b94\n6821fcbe-3f4a17df\nc772283a-3f4a17df\nfec9e2f8-3f4a17df\naf943b4f-b3e166c8\n2e862394-fb669628\ned2195eb-3f4a17df\n2ca06d17-3f4a17df\nf1082cd7-52bd1062\n5abe5347-3f4a17df\n35a386c3-3f4a17df\n40e3c61f-3f4a17df\n186d6e2c-36c0e608\na3652538-7f6593f0\ne642bc8f-3f4a17df\n258151b3-3f4a17df\n4fa4e3b8-3f4a17df\n44fe0078-3f4a17df\na52330dc-6d77353e\naa540f4f-3f4a17df\n3ede7bd6-3f4a17df\n2d2b187a-3f4a17df\nf86bc1e2-3f4a17df\n6cd68a95-3f4a17df\n1f490b80-3f4a17df\n41392635-3f4a17df\n5e7a6b04-3f4a17df\n53c64de7-3f4a17df\ne3559213-c0f46cd5\nd990c4ac-3f4a17df\na374fdf0-964ff297\n5e2ea1a-3f4a17df\n29be5797-3f4a17df\n5870a003-3f4a17df\nc71292e0-3f4a17df\ne043b5f9-3f4a17df\n9ba1837a-3f4a17df\n52a20523-3f4a17df\nef4764d7-88fcaf7d\n30cd3e72-fe6486b2\n613081e8-3f4a17df\ndd88aa3e-3f4a17df\nc49d2b35-3f4a17df\n377002b7-3f4a17df\nbc0b4e45-c1092d08\nad757a37-3f4a17df\n7a7cc1e6-3f4a17df\nf3dbf5bd-faff9ce0\n299dc502-3f4a17df\neff066ba-463f4d40\n3728c466-3d47f4f4\nc6080aa-3f4a17df\nab917364-25c84d73\n8018a043-3d47f4f4\nad4acdda-3f4a17df\nb1ceb06f-3f4a17df\nfd0aa8ec-3f4a17df\na39574eb-3f4a17df\nf8b97b53-3f4a17df\nc7ee0c67-3f4a17df\n4776ceb-3f4a17df\n80b60e4a-3f4a17df\nd5e1fd03-72564c9d\na49a69c3-3f4a17df\n2cee8ab6-3f4a17df\n8a0f7c51-112fdb12\n6331e4d6-3f4a17df\n6332ffaf-3f4a17df\n5910121-3f4a17df\n595f5eb0-f23d1dea\na2c6574d-3f4a17df\n798ea899-3f4a17df\n7b4be1f2-3f4a17df\n9cdd2223-3f4a17df\nc5be9d88-3f4a17df\nf2f8b883-3f4a17df\nfecddbbf-ef12f1db\na649717c-22f6bb85\n7e109629-3f4a17df\n2f95a72f-3f4a17df\ne0041356-e8edc07e\nbc3ce3e6-60a1867b\n77ca3281-3f4a17df\nd00bdbf9-3f4a17df\nc21c2b8b-3d47f4f4\n1caa3332-20af8ffe\nf4f00e05-ca7d8d80\n9481ce98-3d47f4f4\n2a426c03-3d47f4f4\n4b935545-bb2d3403\n70678518-dee66fa8\nbe338734-dee66fa8\n5f9907a9-dee66fa8\n8eeccb9a-dee66fa8\n2b465683-dee66fa8\n52fc7926-dee66fa8\nbc9b361d-dee66fa8\na41a7188-dee66fa8\nff71bfdc-dee66fa8\n251fc742-dee66fa8\n2159dd0c-dee66fa8\ne7cc79d5-dee66fa8\n9a38bae3-3d47f4f4\n2d1e43a3-3f4a17df\n370ace14-3f4a17df\n386dc267-3d47f4f4\nd69d967d-4866ef6e\n3c8f75a1-8ff88d47\na4406b35-1657e2d6\n408da146-1657e2d6\n\t",
+    "sandbox": "Sandbox Status\nLayer 1 Sandbox\tNamespace\nPID namespaces\tYes\nNetwork namespaces\tYes\nSeccomp-BPF sandbox\tYes\nSeccomp-BPF sandbox supports TSYNC\tYes\nPtrace Protection with Yama LSM (Broker)\tYes\nPtrace Protection with Yama LSM (Non-broker)\tNo\n\nYou are adequately sandboxed.",
+    "site_isolation": "Process Internals\nGeneral Info\nSite Isolation\nFrame Trees\nSite Isolation\nSite Isolation mode: Site Per Process\nThe following origins are isolated by default for all users (3 total). A description of how each origin was activated is provided in parentheses.\nhttps://accounts.google.com (Built-in)\nhttps://chrome.google.com (Built-in)\nhttps://chromewebstore.google.com (Built-in)",
+    "frame_tree": {
+      "frameTree": {
+        "frame": {
+          "id": "A38D3F6ECFD70593F3DAC4913F6FB27E",
+          "loaderId": "7DE6291D493EB0CF4758EF00F4E5E72E",
+          "url": "http://localhost:38975/",
+          "domainAndRegistry": "",
+          "securityOrigin": "http://localhost:38975",
+          "securityOriginDetails": {
+            "isLocalhost": true
+          },
+          "mimeType": "text/html",
+          "adFrameStatus": {
+            "adFrameType": "none"
+          },
+          "secureContextType": "SecureLocalhost",
+          "crossOriginIsolatedContextType": "NotIsolated",
+          "gatedAPIFeatures": []
+        }
+      }
+    },
+    "renderer_processes": [
+      {
+        "pid": 3335975,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335596,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335539,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335448,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335402,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3336403,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335386,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335355,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335401,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      },
+      {
+        "pid": 3335338,
+        "status": "Name:\tchrome\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1"
+      }
+    ]
+  },
+  "observations": {
+    "version": "The Chromium Authors\nCopyright 2026 The Chromium Authors. All rights reserved.\nSurf\t155.0.8059.84 (Developer Build) (x86_64) \nRevision\t0000000000000000000000000000000000000000-0000000000000000000000000000000000000000\nOS\tLinux\nJavaScript\tV8 15.5.35.25\nUser Agent\tMozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36\nCommand Line\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome --no-first-run --no-default-browser-check --remote-debugging-pipe --enable-automation --headless=new --incognito --noerrdialogs --user-data-dir=/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/smoke/config-0cRIAF/surf-headless/scoped_dirPoGckJ --ozone-platform=headless --ozone-override-screen-size=800,600 --use-angle=swiftshader-webgl --flag-switches-begin --flag-switches-end about:blank\nExecutable Path\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/artifacts/verified-final-linux-x64/chrome\nProfile Path\t/home/zech/Projects/.build-worktrees/workspaces/proj-7/chromium-build-bootstrap/Surf/.local/smoke/config-0cRIAF/surf-headless/scoped_dirPoGckJ/Default\nVariations Source\tfield-trial-config\nVariations Seed Type\tNull\nCommand-line Variations\teyJkaXNhYmxlLWZlYXR1cmVzIjoiQWNjZXNzaWJpbGl0eVBlcmZvcm1hbmNl...\t\nActive Variations\t1db03297-3f4a17df\n6c9bc01b-3f4a17df\nc203d55b-3f4a17df\na66dbd64-71c38a98\n1e11dbbb-3f4a17df\n832e9e2-3f4a17df\n89986dbe-3f01b610\n75251bde-3d47f4f4\nfbf04c3e-3f4a17df\nf7adf49b-3f4a17df\nb13ca3d9-84f6cff8\n171eed38-3f4a17df\n6f87b0c-3f4a17df\n5d6e19f0-3d47f4f4\n5d43ba47-3f4a17df\n3fcef0b9-3f4a17df\n9f488d92-3f4a17df\n47a0a3b2-3f4a17df\n63ef0138-3f4a17df\naf00e384-3f4a17df\n8f80c10-78198108\na4ca7cb1-3f4a17df\n9a26d980-13a3e431\nda968c94-3f4a17df\nae727645-d13781e7\nb0f4d712-3f4a17df\n99fb13df-c3c0f822\nba1f9add-3f4a17df\ncdc6dc11-e921803b\n92b406bd-3f4a17df\ne51c83b-dc4755e5\nfbde1821-3f4a17df\nfb92da45-3f4a17df\nd6ad7f9a-a9080253\n9507cc99-f2018abe\nc2bfaa56-3f4a17df\n797fe373-3f4a17df\nb0b483da-3f4a17df\n17a43872-3f4a17df\ne4d43646-3f4a17df\nf7d06457-e9d42fcd\nd512da3a-513c429d\nfd36b611-c64b7b92\n63f121e7-3f4a17df\n25127394-3f4a17df\n4b86e77-9609086\na34be965-3f4a17df\n8e887d5e-3f4a17df\n18b8e9fd-3f4a17df\nff1e0777-3f4a17df\nd096ab89-97a6d585\neb689255-3f4a17df\nb127f8bf-3f4a17df\n153d998a-53b1d3ec\n4dc2f223-3f4a17df\nf314f5b9-a2b13a7f\nb5c2948-84db5eb1\n531e1626-4513f3bf\n352f87df-3f4a17df\n820f17d2-e484eeec\n40debc11-3f4a17df\n44666d99-3d47f4f4\nb1b6eab0-381bdb0c\ne22763c8-b8554d7a\nf914376f-3f4a17df\n21e47f2a-3f4a17df\nea0e1b65-3f4a17df\ne14ee5ee-c6d6098d\nfd051c38-3f4a17df\n10d22e00-3f4a17df\nc5c172fe-443695d8\n284a13f5-3f4a17df\n8f9d758f-f0fa2256\n73f2ea1f-7fe57363\n38b96156-3f4a17df\n47b4cae6-3f4a17df\n35c106c9-3f4a17df\n639ee5d3-3f4a17df\n7dcaa2cd-3f4a17df\n186230f2-3f4a17df\nf6f5c542-3f4a17df\n5e05ef36-3f4a17df\n18324944-3f4a17df\ne05af48e-98e5f619\n66ac3cfc-47d2cc8b\n4cde0e9a-47d2cc8b\n537bb749-bde19a1e\nc1ba72d5-6d77353e\ne6b64dd3-3f4a17df\n305240ad-3f4a17df\n6a64ab7e-d0b22900\n3b02c079-3f4a17df\n54b15be4-e3ec50a6\nbd6dd170-b5b075b6\na028f288-d24710ce\n350559e5-3f4a17df\n91cba98-b3b3bb94\n6a6ab26-faa329bf\n7515e6ea-3f4a17df\n92ee5c9-a2abbf9f\n9d5ecd8d-ca7d8d80\n493cac11-3f4a17df\n3299018c-3f4a17df\nc0a2fd9b-3d47f4f4\n3e15bfc6-3f4a17df\n310c8bf2-3f4a17df\n6e4912ad-3f4a17df\ned102d29-3f4a17df\n4b781a51-23ee7c7b\n67dae843-3f4a17df\na0d52722-3f4a17df\nf980930-642c19ed\n8f4b3221-3f4a17df\n779782d3-3f4a17df\n1e12d864-94f75473\n635e5df5-3f4a17df\nefd40742-3f4a17df\nef3132a9-3f4a17df\n7ccab089-3f4a17df\ne770b78e-3f4a17df\nf4159b43-3f4a17df\n151258bf-3f4a17df\n5dfc4774-3f4a17df\n3e672fd9-e109e63f\n1db33038-3f4a17df\n7b328958-3f4a17df\n3c978b59-3f4a17df\n3d3f8872-3f4a17df\n9cf6c713-7585e9f1\nbab9965f-76c70532\nf181271f-4d066f7c\n78049c75-111140a5\n46294e3b-3f4a17df\n6ddea229-6ddea229\n6678bb8a-ef96dc7c\n1eb4d00c-3f4a17df\n68d69905-3f4a17df\n609ae08f-3f4a17df\n2e7369a1-4aceb943\nf6264095-c3f8eab0\nf42905ff-3f4a17df\n210f81c-3f4a17df\n2faf225b-3f4a17df\nc17129bb-3f4a17df\n4369f1a2-3f4a17df\n4146cc26-775f6248\ne9844d40-3f4a17df\nd1ae5bf4-3f4a17df\n15d1b2d8-3f4a17df\n7ca2dd7e-3f4a17df\n8ba22946-3f4a17df\n55cc39e1-3f4a17df\n70404afa-803f8fc4\neac788b4-77795d80\n8643cb65-cf4f6ead\nc1e2f598-3f4a17df\nc823d1e9-3d47f4f4\n36860c1b-3f4a17df\n7262ef2c-140d00b2\n7aff0564-1edfaeb9\nb4c2bd17-23db2647\n6ec84df5-3f4a17df\n9e5c75f1-30e1b12b\n26c22eba-3f4a17df\n501f3de4-3f4a17df\n4d625646-3f4a17df\n9f0fccc2-3f4a17df\nde8d7cc4-2f233952\n653a09ee-b82de543\nc7af5641-3f4a17df\n2394f90f-ecc8f8cf\nd5f746a4-39aaf314\n6eb9a8f-3f4a17df\n5199db31-f0c504d5\n260bef7d-9973a429\n56aa5797-e5fec5a6\n73d480d9-3f4a17df\n265c01cc-265c01cc\n70640dfa-3f4a17df\nb252442a-3f4a17df\na008700b-4593a253\ne2d38844-3f4a17df\nda493d3c-3f4a17df\n72bafd3e-cdb4c186\nc290aefb-d8d91f8f\nf659c5ca-3f4a17df\na29130c-3f4a17df\nf3ed486d-3f4a17df\nb3c54bb3-88fcaf7d\n4076100b-3f4a17df\n8c162025-3d47f4f4\n9f8a0fd2-b4a3cd0c\n4354ea6d-3f4a17df\n3ac9fcb9-3f4a17df\n959459a8-3f4a17df\nb706019d-3f4a17df\nb76b514f-3ac589b9\n56c4f1cd-8c7df51c\n23a3e365-3f4a17df\n36f9655f-d14604de\n8f418b04-299bae22\nd3566fbd-c6f74b94\n6821fcbe-3f4a17df\nc772283a-3f4a17df\nfec9e2f8-3f4a17df\naf943b4f-b3e166c8\n2e862394-fb669628\ned2195eb-3f4a17df\n2ca06d17-3f4a17df\nf1082cd7-52bd1062\n5abe5347-3f4a17df\n35a386c3-3f4a17df\n40e3c61f-3f4a17df\n186d6e2c-36c0e608\na3652538-7f6593f0\ne642bc8f-3f4a17df\n258151b3-3f4a17df\n4fa4e3b8-3f4a17df\n44fe0078-3f4a17df\na52330dc-6d77353e\naa540f4f-3f4a17df\n3ede7bd6-3f4a17df\n2d2b187a-3f4a17df\nf86bc1e2-3f4a17df\n6cd68a95-3f4a17df\n1f490b80-3f4a17df\n41392635-3f4a17df\n5e7a6b04-3f4a17df\n53c64de7-3f4a17df\ne3559213-c0f46cd5\nd990c4ac-3f4a17df\na374fdf0-964ff297\n5e2ea1a-3f4a17df\n29be5797-3f4a17df\n5870a003-3f4a17df\nc71292e0-3f4a17df\ne043b5f9-3f4a17df\n9ba1837a-3f4a17df\n52a20523-3f4a17df\nef4764d7-88fcaf7d\n30cd3e72-fe6486b2\n613081e8-3f4a17df\ndd88aa3e-3f4a17df\nc49d2b35-3f4a17df\n377002b7-3f4a17df\nbc0b4e45-c1092d08\nad757a37-3f4a17df\n7a7cc1e6-3f4a17df\nf3dbf5bd-faff9ce0\n299dc502-3f4a17df\neff066ba-463f4d40\n3728c466-3d47f4f4\nc6080aa-3f4a17df\nab917364-25c84d73\n8018a043-3d47f4f4\nad4acdda-3f4a17df\nb1ceb06f-3f4a17df\nfd0aa8ec-3f4a17df\na39574eb-3f4a17df\nf8b97b53-3f4a17df\nc7ee0c67-3f4a17df\n4776ceb-3f4a17df\n80b60e4a-3f4a17df\nd5e1fd03-72564c9d\na49a69c3-3f4a17df\n2cee8ab6-3f4a17df\n8a0f7c51-112fdb12\n6331e4d6-3f4a17df\n6332ffaf-3f4a17df\n5910121-3f4a17df\n595f5eb0-f23d1dea\na2c6574d-3f4a17df\n798ea899-3f4a17df\n7b4be1f2-3f4a17df\n9cdd2223-3f4a17df\nc5be9d88-3f4a17df\nf2f8b883-3f4a17df\nfecddbbf-ef12f1db\na649717c-22f6bb85\n7e109629-3f4a17df\n2f95a72f-3f4a17df\ne0041356-e8edc07e\nbc3ce3e6-60a1867b\n77ca3281-3f4a17df\nd00bdbf9-3f4a17df\nc21c2b8b-3d47f4f4\n1caa3332-20af8ffe\nf4f00e05-ca7d8d80\n9481ce98-3d47f4f4\n2a426c03-3d47f4f4\n4b935545-bb2d3403\n70678518-dee66fa8\nbe338734-dee66fa8\n5f9907a9-dee66fa8\n8eeccb9a-dee66fa8\n2b465683-dee66fa8\n52fc7926-dee66fa8\nbc9b361d-dee66fa8\na41a7188-dee66fa8\nff71bfdc-dee66fa8\n251fc742-dee66fa8\n2159dd0c-dee66fa8\ne7cc79d5-dee66fa8\n9a38bae3-3d47f4f4\n2d1e43a3-3f4a17df\n370ace14-3f4a17df\n386dc267-3d47f4f4\nd69d967d-4866ef6e\n3c8f75a1-8ff88d47\na4406b35-1657e2d6\n408da146-1657e2d6\n\t",
+    "sandbox": "Sandbox Status\nLayer 1 Sandbox\tNamespace\nPID namespaces\tYes\nNetwork namespaces\tYes\nSeccomp-BPF sandbox\tYes\nSeccomp-BPF sandbox supports TSYNC\tYes\nPtrace Protection with Yama LSM (Broker)\tYes\nPtrace Protection with Yama LSM (Non-broker)\tNo\n\nYou are adequately sandboxed.",
+    "site_isolation": "Process Internals\nGeneral Info\nSite Isolation\nFrame Trees\nSite Isolation\nSite Isolation mode: Site Per Process\nThe following origins are isolated by default for all users (3 total). A description of how each origin was activated is provided in parentheses.\nhttps://accounts.google.com (Built-in)\nhttps://chrome.google.com (Built-in)\nhttps://chromewebstore.google.com (Built-in)"
+  },
+  "failures": [],
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/155.0.8059.84",
+    "revision": "@0000000000000000000000000000000000000000",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+    "jsVersion": "15.5.35.25"
+  },
+  "completed_at": "2026-10-18T02:46:16.979Z",
+  "passed": true
+}
