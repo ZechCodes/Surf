@@ -1,2 +1,4 @@
 # Unified diff context lines can contain a single space.
 *.patch -whitespace
+# Preserve captured runtime diagnostics byte for byte, including trailing spaces.
+docs/build/evidence/**/*.log -whitespace

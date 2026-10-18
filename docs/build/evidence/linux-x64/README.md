@@ -89,6 +89,14 @@ product tokens remain. The runtime revision field is zeros because upstream
 the Git SHA in provenance is authoritative for this developer build. Screenshots
 are CDP page content, while JSON records the actual headed compositor windows.
 
+Raw stderr is retained, including nonfatal Ozone/graphics diagnostics, a Mesa
+driver access diagnostic on XWayland, and Google messaging registration errors
+with no service credentials configured. Headless WebGL also reports fallback
+diagnostics. The tested pages rendered and the scoped assertions passed; GPU
+acceleration, graphics performance and Google messaging integration are not
+validated. No sandbox or graphics-security bypass was added to suppress these
+messages.
+
 The `.85` rehearsal at `0e66b94549a8bd85f03fbdf189b752d6e7b63c32` applies all three
 patches cleanly. It is patch applicability only: no candidate dependency sync,
 compile or security approval. The built Linux pin remains `.84`; recheck the
