@@ -1,0 +1,11 @@
+{
+  "revision": "5869fe313571d75152b77813cf0a4ee26a4e6df0",
+  "origin": "Pinned Git blobs; read-only extraction for checkout-free patch tests",
+  "files": {
+    "chrome/app/chromium_strings.grd": "848216b77ae1c57f8bce5f2fdede59ead363cdabb618c0998ae841c5a2574c8a",
+    "chrome/app/theme/chromium/BRANDING": "15ac20cb8744ebac0815961059231baefa71fd4ed3023cb2094aaf8a34ae423b",
+    "chrome/common/channel_info_posix.cc": "916bbcb36b9d6d07631cac1b69e0ac1aa3009793ae0932417f6c17cd85e85a97",
+    "chrome/common/chrome_paths_linux.cc": "e4d5a3c62d12f018b5e37dc86a474570ae278b36f772863802f1663e923d33cc",
+    "chrome/common/chrome_paths_mac.mm": "d1dfa65cbd46600c6340aa51fa3ebdc5559aa91d20f78a375364a0af6ab3e588"
+  }
+}

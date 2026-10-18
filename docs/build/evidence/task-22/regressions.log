@@ -1,0 +1,74 @@
+test_checker_without_chromium_checkout (__main__.CheckoutFreeCheckerTests.test_checker_without_chromium_checkout) ... ok
+test_build_rejects_dirty_dependency_before_output_changes (__main__.IntegrityTests.test_build_rejects_dirty_dependency_before_output_changes) ... ok
+test_capture_failure_does_not_restore_success (__main__.IntegrityTests.test_capture_failure_does_not_restore_success) ... ok
+test_changed_runtime_bytes_rejected (__main__.IntegrityTests.test_changed_runtime_bytes_rejected) ... ok
+test_clean_fetch_shortcut_preserves_source (__main__.IntegrityTests.test_clean_fetch_shortcut_preserves_source) ... + git rev-parse HEAD
++ git apply --check /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0001-surf-identity.patch
++ git apply /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0001-surf-identity.patch
++ git apply --check /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0002-linux-desktop-id.patch
++ git apply /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0002-linux-desktop-id.patch
++ git apply --check /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0003-desktop-window-title.patch
++ git apply /tmp/surf-integrity-test-6jdtasgb/patches/chromium/0003-desktop-window-title.patch
++ git rev-parse HEAD
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
++ git status --porcelain
++ git checkout --detach 9cdf30b76e5c130be6ee0804a0bc260b8c0bb15b
+HEAD is now at 9cdf30b Fixture
++ git status --porcelain --untracked-files=no --ignore-submodules=none
++ git rev-parse HEAD
++ git diff --cached --quiet --ignore-submodules=none
++ git rev-parse --git-path index
+ok
+test_clean_patches_and_dependency_controls (__main__.IntegrityTests.test_clean_patches_and_dependency_controls) ... ok
+test_dependency_change_during_compile_rejected (__main__.IntegrityTests.test_dependency_change_during_compile_rejected) ... ok
+test_dependency_inventory_and_missing_repo_rejected (__main__.IntegrityTests.test_dependency_inventory_and_missing_repo_rejected) ... Pinned source/hooks already acquired; only recorded Surf patches are present.
++ git rev-parse HEAD
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
+ok
+test_escaping_and_special_runtime_rejected (__main__.IntegrityTests.test_escaping_and_special_runtime_rejected) ... ok
+test_failed_incremental_build_invalidates_success (__main__.IntegrityTests.test_failed_incremental_build_invalidates_success) ... ok
+test_fetch_shortcut_rejects_dirty_dependency_before_tools (__main__.IntegrityTests.test_fetch_shortcut_rejects_dirty_dependency_before_tools) ... + git rev-parse HEAD
++ git apply --check /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0001-surf-identity.patch
++ git apply /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0001-surf-identity.patch
++ git apply --check /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0002-linux-desktop-id.patch
++ git apply /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0002-linux-desktop-id.patch
++ git apply --check /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0003-desktop-window-title.patch
++ git apply /tmp/surf-integrity-test-oc68ovb_/patches/chromium/0003-desktop-window-title.patch
++ git rev-parse HEAD
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
+ok
+test_interrupted_incremental_build_invalidates_success (__main__.IntegrityTests.test_interrupted_incremental_build_invalidates_success) ... ok
+test_legacy_and_modified_manifest_rejected (__main__.IntegrityTests.test_legacy_and_modified_manifest_rejected) ... ok
+test_lock_excludes_incremental_build_and_package (__main__.IntegrityTests.test_lock_excludes_incremental_build_and_package) ... ok
+test_mutation_during_staging_rejected (__main__.IntegrityTests.test_mutation_during_staging_rejected) ... ok
+test_non_gitlink_dependency_dirty_rejected (__main__.IntegrityTests.test_non_gitlink_dependency_dirty_rejected) ... + git rev-parse HEAD
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
++ git rev-parse HEAD
++ git status --porcelain --untracked-files=no --ignore-submodules=none
+ok
+test_runtime_membership_rejected (__main__.IntegrityTests.test_runtime_membership_rejected) ... ok
+test_runtime_modes_and_symlink_metadata_rejected (__main__.IntegrityTests.test_runtime_modes_and_symlink_metadata_rejected) ... ok
+test_success_after_failed_incremental_gets_new_identity (__main__.IntegrityTests.test_success_after_failed_incremental_gets_new_identity) ... ok
+test_successful_build_package_and_archive_metadata (__main__.IntegrityTests.test_successful_build_package_and_archive_metadata) ... ok
+test_type_and_mode_mutations_during_staging_rejected (__main__.IntegrityTests.test_type_and_mode_mutations_during_staging_rejected) ... ok
+test_unrelated_main_source_edit_rejected (__main__.IntegrityTests.test_unrelated_main_source_edit_rejected) ... + git rev-parse HEAD
++ git apply --check /tmp/surf-integrity-test-w7vblalx/patches/chromium/0001-surf-identity.patch
++ git apply /tmp/surf-integrity-test-w7vblalx/patches/chromium/0001-surf-identity.patch
++ git apply --check /tmp/surf-integrity-test-w7vblalx/patches/chromium/0002-linux-desktop-id.patch
++ git apply /tmp/surf-integrity-test-w7vblalx/patches/chromium/0002-linux-desktop-id.patch
++ git apply --check /tmp/surf-integrity-test-w7vblalx/patches/chromium/0003-desktop-window-title.patch
++ git apply /tmp/surf-integrity-test-w7vblalx/patches/chromium/0003-desktop-window-title.patch
++ git diff --cached --quiet --ignore-submodules=none
++ git rev-parse --git-path index
+ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 16.259s
+
+OK

@@ -29,14 +29,19 @@ Run the four commands in the root README. `fetch` runs gclient hooks, including
 pinned Clang and Debian sysroot downloads. GN sets `use_sysroot=true` and builds
 locally (`use_remoteexec=false`). `build` uses 16 compile jobs by default to leave
 headroom on this shared 32-CPU machine. It writes full inputs, patch hashes,
-overlay commit, binary hash and build duration to `out/Surf-linux-x64/surf-provenance.json`.
+overlay commit, dependency revisions, binary hash, complete runtime inventory and build duration to `out/Surf-linux-x64/surf-provenance.json`.
 This is a component developer build with symbols disabled, not a release package.
 Keep the whole output directory: the executable alone lacks runtime dependencies.
 
 After a successful build, `python3 scripts/package-runtime.py --target linux-x64`
 archives GN's complete `//chrome:chrome` runtime dependency list in
 `.local/artifacts/`. The archive contains a `surf` launcher, original build
-provenance, and a manifest with every runtime file's SHA-256. Its `.sha256` and
+provenance, and the build-completion manifest with every runtime file's SHA-256.
+The packager compares current GN membership, bytes, file types, permissions and
+symlink targets to that saved inventory, then verifies a private staging copy.
+It rejects old executable-only provenance; do not generate a new manifest to
+relabel historical outputs. Each successful build gets a unique build ID, and
+existing archives are never overwritten. Its `.sha256` and
 JSON sidecars identify the whole archive. Extract it into an empty directory and
 run `./surf` there; preserve the directory structure and executable permissions.
 This is an unsigned Linux developer artifact with host library dependencies,
@@ -116,6 +121,55 @@ Upstream references:
 - https://chromium.googlesource.com/chromium/src/+/5869fe313571d75152b77813cf0a4ee26a4e6df0/docs/mac_build_instructions.md
 - https://chromiumdash.appspot.com/releases
 - https://chromereleases.googleblog.com/search/label/Stable%20updates
+
+## Integrity boundaries
+
+`fetch` checks acquired Git dependency revisions and tracked index/worktree
+changes before reusing or syncing the checkout. `build` repeats these checks at
+entry and completion. Main-source comparisons allow exactly the reviewed patch
+stack and explicitly override gclient/submodule ignore-dirty settings. The
+acquisition inventory covers Git repositories outside root Git links too. New
+fetch records bind the inventory bytes with SHA-256; the older retained fetch
+record can still be checked against its existing inventory without rewriting it.
+This checks Git tracked state; untracked/ignored generated files, CIPD/GCS payload
+contents, toolchain caches and maliciously forged local provenance are not
+attested by these guards. DEPS acquisition remains the source for those inputs.
+
+Build and packaging share a nonblocking output lock. After source checks and
+before writing args or invoking GN/Ninja, build removes previous success metadata.
+A failed or interrupted generation, compilation or inventory capture therefore
+leaves no packageable success marker. Only successful Ninja completion, repeated
+source checks and complete runtime capture produce the new manifest and an
+atomically published schema-2 success record. Metadata consists of runtime list,
+path membership, regular file bytes/hash/mode, directory modes, and symlink target
+and mode. Archive ownership and timestamps are deliberately normalized; hardlinks
+are copied as regular files. Special files, privileged modes, escaping paths and
+paths through symlink directories are rejected. Native Mac framework layouts
+have not been validated against this collector; packaging remains Linux-only.
+
+Packaging never updates successful-build metadata. It verifies the saved manifest
+hash, current GN graph and output closure, copies to private staging, and verifies
+staged bytes/metadata plus live success state again before archive creation.
+Staging costs roughly one additional runtime's disk space during packaging.
+The lock serializes these scripts, not arbitrary external tools. Local metadata
+is not signed, and these checks are not a hostile-filesystem defense. A successful
+incremental Ninja run establishes a new capture boundary, not a hermetic rebuild
+or proof that pre-existing outputs were never manually edited. For new provenance
+on a historical build, use separately authorized build/output handling; never
+retroactively certify the retained #5 artifacts.
+
+Regressions use real scratch Git repositories and the actual orchestration and
+archive writer, with tiny GN/compiler stand-ins. They do not compile Chromium:
+
+```sh
+python3 tests/bootstrap/test_integrity.py
+python3 scripts/check-bootstrap.py --fixture-dir tests/bootstrap/fixtures
+```
+
+The offline checker uses the five pinned original Chromium blobs and their
+checked-in hashes. It applies and reverses all patches and rejects an unrelated
+edit. Its regression runs from a minimal temporary overlay without `.local` or
+network access. The online form below remains available.
 
 ## Executable checks
 
