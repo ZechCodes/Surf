@@ -1,5 +1,5 @@
 {
-  "time_utc": "2026-10-17T21:59:31.436245+00:00",
+  "time_utc": "2026-10-18T02:41:33.368606+00:00",
   "current_pin": {
     "repository": "https://chromium.googlesource.com/chromium/src.git",
     "version": "155.0.8059.84",
@@ -45,6 +45,12 @@
     {
       "name": "0002-linux-desktop-id.patch",
       "sha256": "ee81f3ff7a0992dfbecf5ad873aa6bf2f83092565d3531200c309070ca4cc8fc",
+      "clean_apply": true,
+      "diagnostic": ""
+    },
+    {
+      "name": "0003-desktop-window-title.patch",
+      "sha256": "42ba881a97866502a1d510ce809d72f217a3788e87b60f4be2b17ef171270044",
       "clean_apply": true,
       "diagnostic": ""
     }

@@ -31,6 +31,25 @@ jobs:
       - name: Linux headless security and identity smoke
         if: inputs.target == 'linux-x64'
         run: node scripts/smoke-linux.mjs .local/chromium/src/out/Surf-linux-x64/chrome headless .local/logs/smoke-headless.json
+      - name: Package Linux developer runtime
+        id: package
+        if: inputs.target == 'linux-x64'
+        run: |
+          python3 scripts/package-runtime.py --target linux-x64 > .local/logs/package.json
+          python3 - <<'PY'
+          import json, os
+          report = json.load(open('.local/logs/package.json'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('artifact_base=' + report['archive'].removesuffix('.tar.gz') + '\n')
+          PY
+      - name: Preserve Linux developer runtime
+        if: inputs.target == 'linux-x64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: surf-linux-x64-developer-runtime
+          path: '${{ steps.package.outputs.artifact_base }}*'
+          include-hidden-files: true
+          compression-level: 0
       - name: Preserve build provenance
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -39,4 +58,5 @@ jobs:
           path: |
             .local/logs/
             .local/chromium/src/out/Surf-*/surf-provenance.json
+            .local/chromium/src/out/Surf-*/surf-runtime-manifest.json
           include-hidden-files: true

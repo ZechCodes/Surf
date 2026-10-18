@@ -52,7 +52,7 @@ try{
     assert(/Seccomp-BPF sandbox\s+Yes/.test(body),'Seccomp-BPF sandbox missing');assert(/Layer 1 Sandbox\s+Namespace/.test(body),'Namespace sandbox missing');return body;});
   await check('site_isolation',async()=>{const p=await page('chrome://process-internals');
     await send('Runtime.evaluate',{expression:"Array.from(document.querySelectorAll('a,button')).find(e=>e.textContent.trim()==='Site Isolation')?.click()"},p.sessionId);await sleep(300);
-    const body=await text(p.sessionId);report.observations.site_isolation=body;report.observations.version=body;
+    const body=await text(p.sessionId);report.observations.site_isolation=body;
     assert(body.includes('Site Per Process'),'Default Site Per Process missing');return body;});
   const p=await page(`http://localhost:${server.address().port}/`);await sleep(700);
   report.checks.frame_tree=await send('Page.getFrameTree',{},p.sessionId);
@@ -67,6 +67,7 @@ try{
     const matches=clients.filter(w=>w.pid===browser.pid);assert(matches.length,'No mapped compositor window for browser PID');
     assert(matches.every(w=>w.mapped),'Browser window must be mapped');
     assert(matches.every(w=>w.class.toLowerCase()==='surf'),'Window application ID must be Surf');
+    assert(matches.every(w=>w.title.endsWith(' - Surf')),'Browser window title must identify Surf');
     assert(matches.every(w=>Boolean(w.xwayland)===(backend==='x11')),'Compositor backend mismatch');
     return matches.map(({pid,title,class:klass,xwayland,mapped,size})=>({pid,title,class:klass,xwayland,mapped,size}));
   });

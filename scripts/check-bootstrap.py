@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix='surf-patch-check-') as d:
     assert 'PRODUCT_FULLNAME=Surf\n' in (dest/'chrome/app/theme/chromium/BRANDING').read_text()
     assert 'data_dir_basename = "surf";' in (dest/'chrome/common/chrome_paths_linux.cc').read_text()
     assert 'product_dir_name = "Surf";' in (dest/'chrome/common/chrome_paths_mac.mm').read_text()
+    assert '<ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Surf' in (dest/'chrome/app/chromium_strings.grd').read_text()
     for patch in reversed(patches):
         subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=d, check=True)
     assert 'return "surf.desktop";' in (dest/'chrome/common/channel_info_posix.cc').read_text()

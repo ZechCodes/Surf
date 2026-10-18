@@ -33,6 +33,16 @@ overlay commit, binary hash and build duration to `out/Surf-linux-x64/surf-prove
 This is a component developer build with symbols disabled, not a release package.
 Keep the whole output directory: the executable alone lacks runtime dependencies.
 
+After a successful build, `python3 scripts/package-runtime.py --target linux-x64`
+archives GN's complete `//chrome:chrome` runtime dependency list in
+`.local/artifacts/`. The archive contains a `surf` launcher, original build
+provenance, and a manifest with every runtime file's SHA-256. Its `.sha256` and
+JSON sidecars identify the whole archive. Extract it into an empty directory and
+run `./surf` there; preserve the directory structure and executable permissions.
+This is an unsigned Linux developer artifact with host library dependencies,
+not a universal distribution package. macOS packaging is not implemented or
+validated. CI preserves the current Linux archive and provenance separately.
+
 `./scripts/surf` starts the compiled browser. The source patch changes the default
 profile to `$XDG_CONFIG_HOME/surf` (normally `~/.config/surf`); an explicit
 `--user-data-dir` still overrides it. Never use a Chrome/Chromium profile for Surf.
