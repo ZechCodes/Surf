@@ -1,5 +1,9 @@
 # Surf desktop foundation
 
+Surf is a fun experiment in pushing as far past my comfort zone as possible
+with coding agents. I’m building a browser along the way and burning some
+tokens for fun.
+
 Surf starts from full upstream Chromium with a small reviewed patch set. This
 repository owns the overlay, pinned build inputs, scripts and evidence. The
 Linux source build passes native Wayland and X11-via-XWayland smoke checks and
