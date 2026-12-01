@@ -209,6 +209,8 @@ try {
   const [sa, sb] = [await A.state(), await B.state()];
   assert.ok(sa.tombstones >= 1 && sb.tombstones >= 1);
   assert.equal(sa.outbox, 0); assert.equal(sb.outbox, 0);
+  // Every helper seal confirmation was delivered (review #39).
+  assert.equal(sa.unconfirmed_seals, 0); assert.equal(sb.unconfirmed_seals, 0);
   assert.equal(sa.cursor, sb.cursor);
   note('both', 'RESULT deletion persisted after reconnect', {cursor: sa.cursor, tombstones_a: sa.tombstones, tombstones_b: sb.tombstones});
 

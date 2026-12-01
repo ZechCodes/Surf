@@ -32,6 +32,16 @@ struct Authority {
 struct Intent {
   std::string op, kind, entity, generation, payload, base_seq;
   std::string account, stream, device, fence, wire;
+  int64_t order = 0;  // Durable outbox order; Uploadable pages past it.
+};
+// Bytes the Store committed whose helper `seal_committed` is unconfirmed.
+struct Sealed {
+  std::string op, wire;
+};
+// Work still queued after a round (round state `held` when nonzero).
+struct Backlog {
+  int queued = 0;     // Sealed bytes of this binding not yet acknowledged.
+  int suspended = 0;  // Seal attempted under an older fence: kept as is.
 };
 // Mirrors surf::history::Record (one verified, decoded visit).
 struct Record {
@@ -58,14 +68,29 @@ class History {
   virtual bool Generation(int64_t* generation) = 0;
   virtual bool Cursor(int64_t* cursor) = 0;
   virtual bool SetAuthority(const Authority& authority) = 0;
-  // Moves still-unsealed intents of the SAME account/stream/device/history
-  // generation to the current fence. Other bindings and sealed bytes are
-  // never touched.
+  // Durably stops new capture entering the sync outbox (enabled=0) while
+  // keeping the binding, fence, generation and every queued byte. Only a
+  // later SetAuthority from a fresh ready status re-enables it.
+  virtual bool Suspend() = 0;
+  // Moves PROVABLY UNATTEMPTED intents (no BeginSeal record) of the SAME
+  // account/stream/device/history generation to the current fence. Intents
+  // whose seal was attempted keep their original fence (suspended), and
+  // other bindings and sealed bytes are never touched.
   virtual bool Refence(const Authority& authority) = 0;
   virtual bool Pending(std::vector<Intent>* intents) = 0;
-  // Durable commit of the helper's exact bytes for an unchanged intent.
+  // Durably records that the helper is about to be asked to seal `intent`
+  // at its fence. Must commit before the helper call.
+  virtual bool BeginSeal(const Intent& intent) = 0;
+  // Durable commit of the helper's exact bytes for an unchanged intent, plus
+  // an unconfirmed record of those bytes, in ONE transaction.
   virtual bool Seal(const Intent& intent, const std::string& wire) = 0;
-  virtual bool Uploadable(std::vector<Intent>* intents) = 0;
+  // Seals committed but not yet confirmed to the helper; Confirmed drops one.
+  // These records outlive the outbox row, so an ack never loses the bytes.
+  virtual bool Unconfirmed(std::vector<Sealed>* sealed) = 0;
+  virtual bool Confirmed(const std::string& op) = 0;
+  // Ready intents of the current binding with order > `after`, in order.
+  virtual bool Uploadable(int64_t after, std::vector<Intent>* intents) = 0;
+  virtual bool Outstanding(Backlog* backlog) = 0;
   // All receipts of one push response in ONE durable transaction.
   virtual bool Acknowledge(const std::vector<Receipt>& receipts) = 0;
   // Changes plus cursor CAS (expected -> next) in ONE durable transaction.
@@ -138,7 +163,9 @@ class Transport {
 };
 
 struct Report {
-  // synced | offline | retry | disabled | not_enrolled | stopped
+  // synced | held | offline | retry | suspended | disabled | not_enrolled |
+  // stopped. `held`: the round completed but `queued`/`suspended` work
+  // remains (rejected uploads, suspended seals); not converged.
   std::string state;
   std::string code;  // Stable stop/retry code, never content.
   int sealed = 0;
@@ -148,6 +175,7 @@ struct Report {
   int applied = 0, deleted = 0, cleared = 0;
   int64_t cursor = 0;
   int64_t retry_after_ms = -1;
+  int queued = 0, suspended = 0;
   Json ToJson() const;
 };
 
@@ -171,6 +199,10 @@ class Client {
   Report Sync();
 
  private:
+  Report Round();
+  Report Suspended(Report report, const std::string& state,
+                   const std::string& code);
+  void Confirm(Report* report);
   bool SealPending(const Authority& authority, Report* report);
   bool Handshake(const Authority& authority, Report* report);
   bool Push(Report* report);

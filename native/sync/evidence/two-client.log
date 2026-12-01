@@ -1,26 +1,26 @@
 {"device":"device A","step":"enrolled","status":"ready"}
 {"device":"device B","step":"paired","status":"ready"}
-{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
-{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
+{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
 {"device":"device A","step":"capture visit","url":"https://example.com/arrives"}
-{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"sealed":1,"state":"synced"}
-{"device":"device B","step":"sync (online)","acknowledged":0,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"sealed":0,"state":"synced"}
+{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"queued":0,"sealed":1,"state":"synced","suspended":0}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
 {"device":"device B","step":"RESULT visit arrived","url":"https://example.com/arrives"}
 {"device":"device B","step":"capture visit","url":"https://example.org/offline-b"}
 {"device":"device B","step":"delete visit","url":"https://example.com/arrives"}
-{"device":"device B","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":1,"deleted":0,"events":0,"held":[],"sealed":2,"state":"offline"}
+{"device":"device B","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":1,"deleted":0,"events":0,"held":[],"queued":0,"sealed":2,"state":"offline","suspended":0}
 {"device":"device B","step":"capture visit","url":"https://example.org/after-reauth"}
 {"device":"device B","step":"helper re-login while offline","fence_before":5,"fence_after":6}
 {"device":"device A","step":"capture visit","url":"https://example.net/while-b-offline"}
-{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":2,"deleted":0,"events":1,"held":[],"sealed":1,"state":"synced"}
-{"device":"device B","step":"sync (online)","acknowledged":3,"applied":3,"cleared":0,"cursor":5,"deleted":1,"events":4,"held":[],"sealed":1,"state":"synced"}
-{"device":"device A","step":"sync (online)","acknowledged":0,"applied":2,"cleared":0,"cursor":5,"deleted":1,"events":3,"held":[],"sealed":0,"state":"synced"}
+{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":2,"deleted":0,"events":1,"held":[],"queued":0,"sealed":1,"state":"synced","suspended":0}
+{"device":"device B","step":"sync (online)","acknowledged":3,"applied":3,"cleared":0,"cursor":5,"deleted":1,"events":4,"held":[],"queued":0,"sealed":1,"state":"synced","suspended":0}
+{"device":"device A","step":"sync (online)","acknowledged":0,"applied":2,"cleared":0,"cursor":5,"deleted":1,"events":3,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
 {"device":"device A","step":"RESULT offline changes caught up","visits":3}
-{"device":"device A","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"offline"}
-{"device":"device B","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"offline"}
-{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
-{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
-{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
-{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
+{"device":"device A","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"offline","suspended":0}
+{"device":"device B","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"offline","suspended":0}
+{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
+{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":5,"deleted":0,"events":0,"held":[],"queued":0,"sealed":0,"state":"synced","suspended":0}
 {"device":"both","step":"RESULT deletion persisted after reconnect","cursor":5,"tombstones_a":1,"tombstones_b":1}
 {"status":"passed","steps":25,"backend_commit":"ef4a22f2708c61a362a701e46eb747b244780c99","history_commit":"c8eb0f0c40d4594bf670eb0864c242425dbc2f2a","helper_commit":"c0bd192d72753d60ec2a32eadc4cdd81673a917b","devices":2,"native_process_restarts":true}

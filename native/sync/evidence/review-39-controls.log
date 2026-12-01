@@ -1,0 +1,24 @@
+# Review #39 negative controls. Each line is one mutation applied to an untracked
+# copy of native/sync + tests/sync (.local/ctl/<name>); the named test binary must fail.
+# Producer: .local/ctl/run.py at the revision-2 tree. Unit binaries: sync-tests (fakes),
+# store-history-tests (#7 Store c8eb0f0 on SQLite).
+refence_ignores_journal: exit=1 FAILS_AS_EXPECTED | FAIL ambiguous_seal_keeps_fence: TestAmbiguousSealKeepsFence:85: d.history.Pending(&after) && after.size() == 1
+seal_records_no_bytes: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_outlives_ack: TestConfirmationOutlivesAck:99: d.history.Unconfirmed(&sealed) && sealed.size() == 1
+uploadable_ignores_after: exit=1 FAILS_AS_EXPECTED | FAIL held_rows_do_not_starve: TestHeldRowsDoNotStarve:147: d.history.Uploadable(page.back().order, &next) && next.size() == 1
+suspend_noop: exit=1 FAILS_AS_EXPECTED | FAIL suspend_keeps_binding_and_bytes: TestSuspendKeepsBindingAndBytes:116: Scalar(d.db, "SELECT value FROM surf_history_meta WHERE " "key='enabled'") == "0"
+no_begin_seal: exit=1 FAILS_AS_EXPECTED | FAIL full_round: TestFullRound:315: r.state == "synced"
+confirm_noop: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_retried_after_ack: TestConfirmationRetriedAfterAck:482: a.confirmations.size() == 1 && a.confirmations[0] == std::make_pair(std::string("op-1"), bytes)
+mismatch_not_resolved: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_already_delivered: TestConfirmationAlreadyDelivered:497: r.state == "synced" && r.held.empty() && h.unconfirmed.empty()
+suspended_skips_store: exit=1 FAILS_AS_EXPECTED | FAIL unavailable_status_suspends: TestUnavailableStatusSuspends:510: h.suspended && !h.authority.enabled && t.requests.empty()
+push_after_not_advanced: exit=1 FAILS_AS_EXPECTED | FAIL rejected_stays_queued: TestRejectedStaysQueued:364: r.state == "held" && r.queued == 1
+pull_continuation_unchecked: exit=1 FAILS_AS_EXPECTED | FAIL malformed_pull_page: Post:196: !replies.empty()
+refence_failure_unreported: exit=1 FAILS_AS_EXPECTED | FAIL refence_failure_stops: TestRefenceFailureStops:573: r.state == "stopped" && r.code == "refence_failed"
+
+# Integration: it_confirm_dropped - both history_.Confirmed calls removed from client.cc;
+# tests/sync/run.sh with SURF_SYNC_DRIVER=<copy driver>: exit 1
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+2 !== 0
+
+    at tests/sync/two_client.mjs:213:10

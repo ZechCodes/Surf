@@ -27,4 +27,9 @@ if(SURF_HISTORY_SOURCE)
   add_executable(sync-integration-driver ${SURF_ROOT}/tests/sync/sync_driver.cc)
   target_link_libraries(sync-integration-driver PRIVATE surf_sync_history
                         PkgConfig::SQLITE)
+  add_executable(store-history-tests
+                 ${SURF_ROOT}/tests/sync/store_history_test.cc)
+  target_link_libraries(store-history-tests PRIVATE surf_sync_history
+                        PkgConfig::SQLITE)
+  add_test(NAME store-history-tests COMMAND store-history-tests)
 endif()

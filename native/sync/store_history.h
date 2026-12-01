@@ -32,10 +32,15 @@ class StoreHistory final : public History {
   bool Generation(int64_t* generation) override;
   bool Cursor(int64_t* cursor) override;
   bool SetAuthority(const Authority& authority) override;
+  bool Suspend() override;
   bool Refence(const Authority& authority) override;
   bool Pending(std::vector<Intent>* intents) override;
+  bool BeginSeal(const Intent& intent) override;
   bool Seal(const Intent& intent, const std::string& wire) override;
-  bool Uploadable(std::vector<Intent>* intents) override;
+  bool Unconfirmed(std::vector<Sealed>* sealed) override;
+  bool Confirmed(const std::string& op) override;
+  bool Uploadable(int64_t after, std::vector<Intent>* intents) override;
+  bool Outstanding(Backlog* backlog) override;
   bool Acknowledge(const std::vector<Receipt>& receipts) override;
   bool ApplyPage(const Authority& authority,
                  const std::vector<Change>& changes,
@@ -53,6 +58,8 @@ class StoreHistory final : public History {
   history::Database& db_;
   Run run_;
   Decoder decoder_;
+  bool journal_ = false;
+  bool Journal();
 };
 
 }  // namespace surf::sync

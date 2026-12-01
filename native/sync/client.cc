@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <set>
 
 namespace surf::sync {
 namespace {
@@ -87,6 +86,8 @@ Json Report::ToJson() const {
   for (const auto& h : held)
     held_codes.push_back(h);
   Json out = Json::Obj({{"state", state},
+                        {"queued", queued},
+                        {"suspended", suspended},
                         {"sealed", sealed},
                         {"acknowledged", acknowledged},
                         {"held", held_codes},
@@ -161,25 +162,46 @@ Json HelperAccount::Open(const std::string& operation_bytes) {
 // ---------------------------------------------------------------- client --
 
 Report Client::Sync() {
+  try {
+    return Round();
+  } catch (const Error&) {
+    // Defensive: every expected malformed input has an explicit check. A
+    // throw that still escapes leaves durable state untouched.
+    Report report;
+    report.state = "stopped";
+    report.code = "client_error";
+    return report;
+  }
+}
+
+Report Client::Suspended(Report report,
+                         const std::string& state,
+                         const std::string& code) {
+  // No confirmed authority this round: stop new capture entering the sync
+  // outbox, keeping the binding, fence and queued bytes for a later ready.
+  if (!history_.Suspend()) {
+    report.state = "stopped";
+    report.code = "suspend_failed";
+    return report;
+  }
+  report.state = state;
+  report.code = code;
+  return report;
+}
+
+Report Client::Round() {
   Report report;
   AccountStatus status;
   try {
     status = account_.Status();
   } catch (const Error& e) {
-    report.state = "stopped";
-    report.code = e.what();
-    return report;
+    return Suspended(report, "suspended", e.what());
   }
   int64_t generation = 0;
-  if (!history_.Generation(&generation) || !history_.Cursor(&report.cursor)) {
-    report.state = "stopped";
-    report.code = "history_unavailable";
-    return report;
-  }
-  if (!status.enrolled) {
-    report.state = "not_enrolled";
-    return report;
-  }
+  if (!history_.Generation(&generation) || !history_.Cursor(&report.cursor))
+    return Suspended(report, "stopped", "history_unavailable");
+  if (!status.enrolled)
+    return Suspended(report, "not_enrolled", "");
   Authority authority{status.account,
                       status.stream,
                       status.device,
@@ -188,23 +210,59 @@ Report Client::Sync() {
                       status.ready};
   // A disabled authority keeps the binding and pauses upload. A refused
   // binding (another account, older fence) is never relabelled.
-  if (!history_.SetAuthority(authority)) {
-    report.state = "stopped";
-    report.code = "authority_refused";
-    return report;
-  }
+  if (!history_.SetAuthority(authority))
+    return Suspended(report, "stopped", "authority_refused");
   if (!status.ready) {
     report.state = "disabled";
     report.code = status.state;
     return report;
   }
-  if (!history_.Refence(authority) || !SealPending(authority, &report))
+  if (!history_.Refence(authority)) {
+    report.state = "stopped";
+    report.code = "refence_failed";
+    return report;
+  }
+  Confirm(&report);
+  if (!SealPending(authority, &report))
     return report;
   if (!Handshake(authority, &report) || !Push(&report) ||
       !Pull(&authority, &report))
     return report;
-  report.state = "synced";
+  Backlog backlog;
+  if (!history_.Outstanding(&backlog)) {
+    report.state = "stopped";
+    report.code = "history_unavailable";
+    return report;
+  }
+  report.queued = backlog.queued;
+  report.suspended = backlog.suspended;
+  report.state = backlog.queued || backlog.suspended ? "held" : "synced";
   return report;
+}
+
+void Client::Confirm(Report* report) {
+  // Retry helper confirmations left over from earlier rounds or processes.
+  std::vector<Sealed> sealed;
+  if (!history_.Unconfirmed(&sealed)) {
+    report->held.push_back("seal_commit_unconfirmed");
+    return;
+  }
+  for (const auto& s : sealed) {
+    try {
+      account_.SealCommitted(s.op, s.wire);
+    } catch (const Error& e) {
+      // The #9 helper erases its journal entry on the first confirmation and
+      // answers a repeat with seal_commit_mismatch. These bytes are exactly
+      // what it returned for `op`, so that answer means the entry is already
+      // gone (confirmed before a crash that lost our record).
+      if (std::string(e.what()) != "seal_commit_mismatch") {
+        report->held.push_back("seal_commit_unconfirmed");
+        continue;
+      }
+    }
+    if (!history_.Confirmed(s.op))
+      report->held.push_back("seal_commit_unconfirmed");
+  }
 }
 
 bool Client::SealPending(const Authority& authority, Report* report) {
@@ -243,6 +301,13 @@ bool Client::SealPending(const Authority& authority, Report* report) {
            {"base_seq", i.kind == "create"    ? Json("0")
                         : i.kind == "replace" ? Json(i.base_seq)
                                               : Json()}});
+      // Durable before the helper sees the request: from here on the intent
+      // is never refenced, so its original identity stays recoverable.
+      if (!history_.BeginSeal(i)) {
+        report->state = "stopped";
+        report->code = "seal_journal_failed";
+        return false;
+      }
       std::string bytes;
       try {
         bytes = account_.Seal(Decimal(authority.fence), header,
@@ -264,8 +329,12 @@ bool Client::SealPending(const Authority& authority, Report* report) {
       try {
         account_.SealCommitted(i.op, bytes);
       } catch (const Error&) {
+        // The unconfirmed record keeps the bytes; Confirm retries next round.
         report->held.push_back("seal_commit_unconfirmed");
+        continue;
       }
+      if (!history_.Confirmed(i.op))
+        report->held.push_back("seal_commit_unconfirmed");
     }
   }
 }
@@ -336,10 +405,13 @@ bool Client::Handshake(const Authority& authority, Report* report) {
 }
 
 bool Client::Push(Report* report) {
-  std::set<std::string> rejected;
+  // Page forward through the outbox once per round. Rejected rows and
+  // accepted clears stay queued behind `after`, so they never starve later
+  // operations.
+  int64_t after = 0;
   for (;;) {
     std::vector<Intent> ready;
-    if (!history_.Uploadable(&ready)) {
+    if (!history_.Uploadable(after, &ready)) {
       report->state = "stopped";
       report->code = "history_unavailable";
       return false;
@@ -347,8 +419,6 @@ bool Client::Push(Report* report) {
     std::vector<const Intent*> batch;
     size_t size = 32;
     for (const auto& i : ready) {
-      if (rejected.count(i.op))
-        continue;
       if (i.kind == "clear" && !batch.empty())
         break;  // Clear travels alone.
       if (batch.size() == kMaxBatch || size + i.wire.size() + 1 > kMaxBody)
@@ -360,6 +430,12 @@ bool Client::Push(Report* report) {
     }
     if (batch.empty())
       return true;
+    if (batch.back()->order <= after) {
+      report->state = "stopped";
+      report->code = "history_unavailable";
+      return false;
+    }
+    after = batch.back()->order;
     // Exact stored bytes, never re-serialized.
     std::string body = "{\"operations\":[";
     for (size_t k = 0; k < batch.size(); ++k) {
@@ -378,7 +454,6 @@ bool Client::Push(Report* report) {
       return false;
     }
     std::vector<Receipt> receipts;
-    bool progress = false;
     for (size_t k = 0; k < batch.size(); ++k) {
       const Json& result = r.body.at("results").array()[k];
       const auto* op = Text(result, "op_id");
@@ -392,7 +467,6 @@ bool Client::Push(Report* report) {
         // Exact bytes stay queued (capacity, conflict, unsupported...).
         const auto* code = Text(result, "code");
         report->held.push_back(code ? *code : "rejected");
-        rejected.insert(*op);
         continue;
       }
       const int64_t seq = result.has("seq") ? Decimal(result.at("seq")) : -1;
@@ -403,13 +477,10 @@ bool Client::Push(Report* report) {
         report->code = "invalid_push_response";
         return false;
       }
-      progress = true;
       // A clear is resolved only by the authoritative pulled control, which
       // carries the new generation (LearnClear).
-      if (batch[k]->kind == "clear") {
-        rejected.insert(*op);
+      if (batch[k]->kind == "clear")
         continue;
-      }
       receipts.push_back({*op, *status, seq});
     }
     if (!receipts.empty() && !history_.Acknowledge(receipts)) {
@@ -418,8 +489,6 @@ bool Client::Push(Report* report) {
       return false;
     }
     report->acknowledged += static_cast<int>(receipts.size());
-    if (!progress)
-      return true;
   }
 }
 
@@ -444,9 +513,15 @@ bool Client::Pull(Authority* authority, Report* report) {
       report->code = "invalid_pull_response";
       return false;
     }
-    const auto* stream = Text(page.at("cursor"), "stream_id");
-    const int64_t next = Decimal(page.at("cursor").at("seq"));
-    if (!stream || *stream != authority->stream || next < cursor) {
+    const Json& page_cursor = page.at("cursor");
+    const auto* stream = Text(page_cursor, "stream_id");
+    const int64_t next =
+        page_cursor.has("seq") ? Decimal(page_cursor.at("seq")) : -1;
+    const bool more = page.at("has_more").boolean();
+    const auto* continuation = more ? Text(page, "page_token") : nullptr;
+    // A continuation must advance and be usable before this page commits.
+    if (!stream || *stream != authority->stream || next < 0 || next < cursor ||
+        (more && (!continuation || continuation->empty() || next <= cursor))) {
       report->state = "stopped";
       report->code = "invalid_pull_response";
       return false;
@@ -577,14 +652,8 @@ bool Client::Pull(Authority* authority, Report* report) {
       cursor = next;
       report->cursor = cursor;
     }
-    if (!page.at("has_more").boolean())
+    if (!more)
       break;
-    const auto* continuation = Text(page, "page_token");
-    if (!continuation) {
-      report->state = "stopped";
-      report->code = "invalid_pull_response";
-      return false;
-    }
     token = *continuation;
   }
   // Acknowledge only what is durably applied; this also renews the lease.

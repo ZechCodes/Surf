@@ -2,6 +2,7 @@
 #include <deque>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 #include "native/sync/client.h"
@@ -37,35 +38,77 @@ struct FakeHistory : History {
   std::vector<Intent> pending, ready;
   std::vector<Receipt> acked;
   std::vector<Change> applied;
-  bool fail_apply = false;
+  std::set<std::string> begun;                // BeginSeal records
+  std::map<std::string, std::string> unconfirmed;  // op -> exact bytes
+  bool fail_apply = false, fail_refence = false, suspended = false;
+  int64_t next_order = 0;
   bool Generation(int64_t* g) override { return *g = generation, true; }
   bool Cursor(int64_t* c) override { return *c = cursor, true; }
   bool SetAuthority(const Authority& a) override {
     authority = a;
     return true;
   }
+  bool Suspend() override {
+    suspended = true;
+    authority.enabled = false;
+    return true;
+  }
   bool Refence(const Authority& a) override {
+    if (fail_refence)
+      return false;
     for (auto& i : pending)
-      i.fence = a.fence;
+      if (!begun.count(i.op))
+        i.fence = a.fence;
+    return true;
+  }
+  bool BeginSeal(const Intent& i) override {
+    begun.insert(i.op);
+    return true;
+  }
+  bool Unconfirmed(std::vector<Sealed>* out) override {
+    out->clear();
+    for (const auto& [op, wire] : unconfirmed)
+      out->push_back({op, wire});
+    return true;
+  }
+  bool Confirmed(const std::string& op) override {
+    unconfirmed.erase(op);
+    return true;
+  }
+  bool Outstanding(Backlog* b) override {
+    b->queued = int(ready.size());
+    b->suspended = 0;
+    for (const auto& i : pending)
+      b->suspended += begun.count(i.op) && i.fence != authority.fence;
     return true;
   }
   bool Pending(std::vector<Intent>* out) override {
-    *out = pending;
+    out->clear();
+    for (const auto& i : pending)
+      if (i.fence == authority.fence)
+        out->push_back(i);
     return true;
   }
   bool Seal(const Intent& i, const std::string& wire) override {
     for (auto it = pending.begin(); it != pending.end(); ++it)
       if (it->op == i.op) {
+        if (!begun.count(i.op) || it->fence != i.fence)
+          return false;
         Intent sealed = *it;
         sealed.wire = wire;
+        sealed.order = ++next_order;
         ready.push_back(sealed);
+        unconfirmed[i.op] = wire;
         pending.erase(it);
         return true;
       }
     return false;
   }
-  bool Uploadable(std::vector<Intent>* out) override {
-    *out = ready;
+  bool Uploadable(int64_t after, std::vector<Intent>* out) override {
+    out->clear();  // Like the Store: first 100 in order.
+    for (const auto& i : ready)
+      if (i.order > after && out->size() < 100)
+        out->push_back(i);
     return true;
   }
   bool Acknowledge(const std::vector<Receipt>& rs) override {
@@ -101,13 +144,23 @@ struct FakeAccount : Account {
   bool ready = true;
   int64_t fence = 3;
   std::map<std::string, Json> sealed;  // wire -> payload
-  std::string fail_seal;
+  std::string fail_seal, fail_status;
+  bool enrolled = true, fail_commit = false;
+  const FakeHistory* history = nullptr;  // To observe durable order.
   int committed = 0;
+  std::vector<std::pair<std::string, std::string>> confirmations;
   AccountStatus Status() override {
+    if (!fail_status.empty())
+      throw Error(fail_status);
+    if (!enrolled)
+      return {};
     return {true, ready, ready ? "ready" : "connecting", "acct", "strm",
             "dev-a", fence};
   }
   std::string Seal(int64_t f, const Json& header, const Json& payload) override {
+    // The attempt must already be durable when the helper sees it.
+    if (history)
+      REQUIRE(history->begun.count(header.at("op_id").str()));
     if (!fail_seal.empty())
       throw Error(fail_seal);
     REQUIRE(f == fence);
@@ -118,8 +171,14 @@ struct FakeAccount : Account {
     sealed[wire] = payload;
     return wire;
   }
-  void SealCommitted(const std::string&, const std::string&) override {
+  std::set<std::string> journal_gone;  // Helper already erased the entry.
+  void SealCommitted(const std::string& op, const std::string& bytes) override {
+    if (fail_commit)
+      throw Error("helper_unavailable");
+    if (journal_gone.count(op))
+      throw Error("seal_commit_mismatch");
     ++committed;
+    confirmations.emplace_back(op, bytes);
   }
   Json Open(const std::string& bytes) override {
     auto it = sealed.find(bytes);
@@ -302,7 +361,7 @@ void TestRejectedStaysQueued() {
       Ok(Json::Obj({})),
   };
   const Report r = Client(h, a, t).Sync();
-  REQUIRE(r.state == "synced");
+  REQUIRE(r.state == "held" && r.queued == 1);
   REQUIRE(r.held.size() == 1 && r.held[0] == "capacity_exceeded");
   REQUIRE(h.ready.size() == 1 && h.acked.empty());
 }
@@ -369,6 +428,152 @@ void TestSealRefusalKeepsIntent() {
   REQUIRE(h.pending.size() == 1 && t.requests.empty());
 }
 
+Json Accepted(const std::string& op, int64_t seq) {
+  return Json::Obj(
+      {{"op_id", op}, {"status", "accepted"}, {"seq", std::to_string(seq)}});
+}
+
+// Review #39: the seal attempt is durable before the helper call, and an
+// attempted intent keeps its fence when the helper authority moves on.
+void TestAmbiguousSealKeepsFence() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  a.history = &h;
+  a.fail_seal = "helper_unavailable";  // reply lost after the request
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  Report r = Client(h, a, t).Sync();
+  REQUIRE(r.state == "stopped" && r.code == "helper_unavailable");
+  REQUIRE(h.begun.count("op-1") && h.pending[0].fence == "3");
+  // Re-login: fence 3 -> 4. op-1 stays at 3; a later intent moves.
+  a.fail_seal.clear();
+  a.fence = 4;
+  h.pending.push_back(CreateIntent("op-2", "3"));
+  t.replies = {Ok(Handshake()),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-2", 1)})}})),
+               Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  r = Client(h, a, t).Sync();
+  REQUIRE(h.pending.size() == 1 && h.pending[0].op == "op-1" &&
+          h.pending[0].fence == "3");
+  REQUIRE(r.sealed == 1 && r.acknowledged == 1);
+  REQUIRE(r.state == "held" && r.suspended == 1 && r.queued == 0);
+}
+
+// Review #39: a failed seal_committed survives the ack of the outbox row and
+// is retried with the exact bytes on the next round.
+void TestConfirmationRetriedAfterAck() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  a.fail_commit = true;
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  t.replies = {Ok(Handshake()),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-1", 1)})}})),
+               Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  Report r = Client(h, a, t).Sync();
+  REQUIRE(r.acknowledged == 1 && h.ready.empty());
+  REQUIRE(r.held.size() == 1 && r.held[0] == "seal_commit_unconfirmed");
+  REQUIRE(h.unconfirmed.size() == 1);
+  const std::string bytes = h.unconfirmed.at("op-1");
+  a.fail_commit = false;
+  t.replies = {Ok(Handshake()), Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  r = Client(h, a, t).Sync();
+  REQUIRE(r.state == "synced" && r.held.empty());
+  REQUIRE(a.confirmations.size() == 1 &&
+          a.confirmations[0] == std::make_pair(std::string("op-1"), bytes));
+  REQUIRE(h.unconfirmed.empty());
+}
+
+// A crash after the helper confirmed but before the record was dropped: the
+// helper's repeat answer (seal_commit_mismatch) resolves the record.
+void TestConfirmationAlreadyDelivered() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  h.unconfirmed["op-9"] = "bytes-9";
+  a.journal_gone.insert("op-9");
+  t.replies = {Ok(Handshake()), Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(r.state == "synced" && r.held.empty() && h.unconfirmed.empty());
+}
+
+// Review #39: no confirmed ready status -> capture is durably suspended.
+void TestUnavailableStatusSuspends() {
+  {
+    FakeHistory h;
+    FakeAccount a;
+    FakeTransport t;
+    h.authority.enabled = true;
+    a.fail_status = "secret_store_locked";
+    const Report r = Client(h, a, t).Sync();
+    REQUIRE(r.state == "suspended" && r.code == "secret_store_locked");
+    REQUIRE(h.suspended && !h.authority.enabled && t.requests.empty());
+  }
+  {
+    FakeHistory h;
+    FakeAccount a;
+    FakeTransport t;
+    h.authority.enabled = true;
+    a.enrolled = false;
+    const Report r = Client(h, a, t).Sync();
+    REQUIRE(r.state == "not_enrolled" && h.suspended);
+  }
+}
+
+// Review #39: a full page of held rows does not hide a later delete.
+void TestHeldRowsDoNotStarve() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  for (int k = 0; k < 101; ++k)
+    h.pending.push_back(CreateIntent("op-" + std::to_string(k), "3"));
+  Json::Array rejected;
+  for (int k = 0; k < 100; ++k)
+    rejected.push_back(Json::Obj({{"op_id", "op-" + std::to_string(k)},
+                                  {"status", "rejected"},
+                                  {"code", "revision_conflict"}}));
+  t.replies = {Ok(Handshake()), Ok(Json::Obj({{"results", rejected}})),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-100", 7)})}})),
+               Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(t.requests[2].first == "/v1/push" &&
+          t.requests[2].second.find("\"op-100\"") != std::string::npos);
+  REQUIRE(r.acknowledged == 1 && r.held.size() == 100);
+  REQUIRE(r.state == "held" && r.queued == 100);
+}
+
+// Review #39: malformed pull pages stop recoverably without committing.
+void TestMalformedPullPage() {
+  std::vector<Json> pages;
+  Json no_seq = Page({}, 2);
+  no_seq["cursor"] = Json::Obj({{"stream_id", "strm"}});
+  pages.push_back(no_seq);
+  Json no_token = Page({}, 2, true);
+  no_token["page_token"] = "";
+  pages.push_back(no_token);
+  pages.push_back(Page({}, 0, true));  // has_more without progress
+  for (const auto& page : pages) {
+    FakeHistory h;
+    FakeAccount a;
+    FakeTransport t;
+    t.replies = {Ok(Handshake()), Ok(page)};
+    const Report r = Client(h, a, t).Sync();
+    REQUIRE(r.state == "stopped" && r.code == "invalid_pull_response");
+    REQUIRE(h.cursor == 0 && h.applied.empty());
+  }
+}
+
+// Review #39: a failed Refence transaction is a stopped round.
+void TestRefenceFailureStops() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  h.fail_refence = true;
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(r.state == "stopped" && r.code == "refence_failed");
+  REQUIRE(t.requests.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -385,7 +590,15 @@ int main() {
            {"below_floor_needs_resync", TestBelowFloorNeedsResync},
            {"foreign_operation_refused", TestForeignOperationRefused},
            {"disabled_does_not_upload", TestDisabledDoesNotUpload},
-           {"seal_refusal_keeps_intent", TestSealRefusalKeepsIntent}}) {
+           {"seal_refusal_keeps_intent", TestSealRefusalKeepsIntent},
+           {"ambiguous_seal_keeps_fence", TestAmbiguousSealKeepsFence},
+           {"confirmation_retried_after_ack", TestConfirmationRetriedAfterAck},
+           {"confirmation_already_delivered",
+            TestConfirmationAlreadyDelivered},
+           {"unavailable_status_suspends", TestUnavailableStatusSuspends},
+           {"held_rows_do_not_starve", TestHeldRowsDoNotStarve},
+           {"malformed_pull_page", TestMalformedPullPage},
+           {"refence_failure_stops", TestRefenceFailureStops}}) {
     try {
       test();
       ++passed;
