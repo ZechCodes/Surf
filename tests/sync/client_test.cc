@@ -41,7 +41,8 @@ struct FakeHistory : History {
   std::set<std::string> begun;                // BeginSeal records
   std::map<std::string, std::string> unconfirmed;  // op -> exact bytes
   bool fail_apply = false, fail_refence = false, suspended = false;
-  int64_t next_order = 0;
+  // #7 Acknowledge of a create whose title changed queues a replace.
+  std::map<std::string, Intent> on_ack;
   bool Generation(int64_t* g) override { return *g = generation, true; }
   bool Cursor(int64_t* c) override { return *c = cursor, true; }
   bool SetAuthority(const Authority& a) override {
@@ -77,9 +78,12 @@ struct FakeHistory : History {
   }
   bool Outstanding(Backlog* b) override {
     b->queued = int(ready.size());
-    b->suspended = 0;
-    for (const auto& i : pending)
+    b->suspended = b->pending = 0;
+    for (const auto& i : pending) {
       b->suspended += begun.count(i.op) && i.fence != authority.fence;
+      b->pending += i.fence == authority.fence;
+    }
+    b->unconfirmed = int(unconfirmed.size());
     return true;
   }
   bool Pending(std::vector<Intent>* out) override {
@@ -96,7 +100,11 @@ struct FakeHistory : History {
           return false;
         Intent sealed = *it;
         sealed.wire = wire;
-        sealed.order = ++next_order;
+        // Like a SQLite rowid: max + 1, so an acknowledged (deleted) row's
+        // order can be reused by a later replace.
+        sealed.order = 1;
+        for (const auto& r : ready)
+          sealed.order = std::max(sealed.order, r.order + 1);
         ready.push_back(sealed);
         unconfirmed[i.op] = wire;
         pending.erase(it);
@@ -115,6 +123,8 @@ struct FakeHistory : History {
     for (const auto& r : rs) {
       acked.push_back(r);
       std::erase_if(ready, [&](const Intent& i) { return i.op == r.op; });
+      if (auto it = on_ack.find(r.op); it != on_ack.end())
+        pending.push_back(it->second);
     }
     return true;
   }
@@ -275,6 +285,11 @@ void TestDecode() {
   bad = Parse(Payload(kEntity, "t"));
   bad["redirect_chain"] = Json::Arr({"https://other.example/"});
   REQUIRE(!DecodeVisit(kEntity, "d", 1, Canonical(bad)));
+}
+
+Intent ReplaceIntent(const std::string& op, const std::string& base) {
+  return {op,    "replace", kEntity, "1",   Payload(kEntity, "Renamed"), base,
+          "acct", "strm",   "dev-a", "3",   ""};
 }
 
 void TestFullRound() {
@@ -473,12 +488,15 @@ void TestConfirmationRetriedAfterAck() {
   Report r = Client(h, a, t).Sync();
   REQUIRE(r.acknowledged == 1 && h.ready.empty());
   REQUIRE(r.held.size() == 1 && r.held[0] == "seal_commit_unconfirmed");
+  // Review #39 r2: owed confirmation work is not convergence.
+  REQUIRE(r.state == "held" && r.unconfirmed == 1 && r.queued == 0 &&
+          r.pending == 0);
   REQUIRE(h.unconfirmed.size() == 1);
   const std::string bytes = h.unconfirmed.at("op-1");
   a.fail_commit = false;
   t.replies = {Ok(Handshake()), Ok(Page({}, 0)), Ok(Json::Obj({}))};
   r = Client(h, a, t).Sync();
-  REQUIRE(r.state == "synced" && r.held.empty());
+  REQUIRE(r.state == "synced" && r.held.empty() && r.unconfirmed == 0);
   REQUIRE(a.confirmations.size() == 1 &&
           a.confirmations[0] == std::make_pair(std::string("op-1"), bytes));
   REQUIRE(h.unconfirmed.empty());
@@ -574,6 +592,78 @@ void TestRefenceFailureStops() {
   REQUIRE(t.requests.empty());
 }
 
+// Review #39 r2: a title changed before the create receipt becomes a replace
+// when the create is acknowledged; the same round seals and pushes it.
+void TestAckQueuedReplaceDrains() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  h.on_ack["op-1"] = ReplaceIntent("op-2", "1");
+  t.replies = {Ok(Handshake()),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-1", 1)})}})),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-2", 2)})}})),
+               Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(t.requests[2].first == "/v1/push" &&
+          t.requests[2].second.find("\"op-2\"") != std::string::npos &&
+          t.requests[2].second.find("\"replace\"") != std::string::npos &&
+          t.requests[2].second.find("\"op-1\"") == std::string::npos);
+  REQUIRE(r.sealed == 2 && r.acknowledged == 2);
+  REQUIRE(r.state == "synced" && r.pending == 0 && h.pending.empty());
+}
+
+// The drain pass sends only the new replace, never a row already rejected
+// this round.
+void TestDrainSkipsSentRows() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  Intent other = CreateIntent("op-2", "3");
+  other.entity = "1:22222222-2222-4222-a222-222222222222";
+  other.payload = Payload(other.entity, "B");
+  h.pending.push_back(other);
+  Intent replace = ReplaceIntent("op-3", "2");
+  replace.entity = other.entity;
+  replace.payload = Payload(other.entity, "Renamed");
+  h.on_ack["op-2"] = replace;
+  t.replies = {
+      Ok(Handshake()),
+      Ok(Json::Obj({{"results",
+                     Json::Arr({Json::Obj({{"op_id", "op-1"},
+                                           {"status", "rejected"},
+                                           {"code", "capacity_exceeded"}}),
+                                Accepted("op-2", 2)})}})),
+      Ok(Json::Obj({{"results", Json::Arr({Accepted("op-3", 3)})}})),
+      Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(t.requests[2].first == "/v1/push" &&
+          t.requests[2].second.find("\"op-3\"") != std::string::npos &&
+          t.requests[2].second.find("\"op-1\"") == std::string::npos);
+  REQUIRE(r.acknowledged == 2 && r.held.size() == 1);
+  REQUIRE(r.state == "held" && r.queued == 1 && r.pending == 0);
+}
+
+// Work still eligible after the bounded drain is reported, never `synced`.
+void TestUndrainedPendingIsHeld() {
+  FakeHistory h;
+  FakeAccount a;
+  FakeTransport t;
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  h.on_ack["op-1"] = ReplaceIntent("op-2", "1");
+  h.on_ack["op-2"] = ReplaceIntent("op-3", "2");
+  h.on_ack["op-3"] = ReplaceIntent("op-4", "3");
+  t.replies = {Ok(Handshake()),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-1", 1)})}})),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-2", 2)})}})),
+               Ok(Json::Obj({{"results", Json::Arr({Accepted("op-3", 3)})}})),
+               Ok(Page({}, 0)), Ok(Json::Obj({}))};
+  const Report r = Client(h, a, t).Sync();
+  REQUIRE(r.acknowledged == 3 && h.pending.size() == 1);
+  REQUIRE(r.state == "held" && r.pending == 1 && r.queued == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -598,7 +688,10 @@ int main() {
            {"unavailable_status_suspends", TestUnavailableStatusSuspends},
            {"held_rows_do_not_starve", TestHeldRowsDoNotStarve},
            {"malformed_pull_page", TestMalformedPullPage},
-           {"refence_failure_stops", TestRefenceFailureStops}}) {
+           {"refence_failure_stops", TestRefenceFailureStops},
+           {"ack_queued_replace_drains", TestAckQueuedReplaceDrains},
+           {"undrained_pending_is_held", TestUndrainedPendingIsHeld},
+           {"drain_skips_sent_rows", TestDrainSkipsSentRows}}) {
     try {
       test();
       ++passed;

@@ -1,0 +1,30 @@
+# Review #39 revision-2 findings: negative controls at the revision-3 tree.
+# Each line is one mutation applied to an untracked copy of native/sync + tests/sync
+# (.local/ctl/<name>); the named test binary must fail. Producer: .local/ctl/run.py.
+# The 11 revision-2 controls are re-run against this tree; r2_* are new.
+# r2_no_drain first used `if (true)`, which did not compile under -Werror; rerun as
+# `if (more.size() < 1000 || ...)` (disables the drain pass).
+refence_ignores_journal: exit=1 FAILS_AS_EXPECTED | FAIL ambiguous_seal_keeps_fence: TestAmbiguousSealKeepsFence:87: d.history.Pending(&after) && after.size() == 1
+seal_records_no_bytes: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_outlives_ack: TestConfirmationOutlivesAck:101: d.history.Unconfirmed(&sealed) && sealed.size() == 1
+uploadable_ignores_after: exit=1 FAILS_AS_EXPECTED | FAIL held_rows_do_not_starve: TestHeldRowsDoNotStarve:149: d.history.Uploadable(page.back().order, &next) && next.size() == 1
+suspend_noop: exit=1 FAILS_AS_EXPECTED | FAIL suspend_keeps_binding_and_bytes: TestSuspendKeepsBindingAndBytes:118: Scalar(d.db, "SELECT value FROM surf_history_meta WHERE " "key='enabled'") == "0"
+no_begin_seal: exit=1 FAILS_AS_EXPECTED | FAIL full_round: TestFullRound:330: r.state == "synced"
+confirm_noop: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_retried_after_ack: TestConfirmationRetriedAfterAck:499: r.state == "synced" && r.held.empty() && r.unconfirmed == 0
+mismatch_not_resolved: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_already_delivered: TestConfirmationAlreadyDelivered:515: r.state == "synced" && r.held.empty() && h.unconfirmed.empty()
+suspended_skips_store: exit=1 FAILS_AS_EXPECTED | FAIL unavailable_status_suspends: TestUnavailableStatusSuspends:528: h.suspended && !h.authority.enabled && t.requests.empty()
+push_after_not_advanced: exit=timeout FAILS_AS_EXPECTED | timeout
+pull_continuation_unchecked: exit=1 FAILS_AS_EXPECTED | FAIL malformed_pull_page: Post:206: !replies.empty()
+refence_failure_unreported: exit=1 FAILS_AS_EXPECTED | FAIL refence_failure_stops: TestRefenceFailureStops:591: r.state == "stopped" && r.code == "refence_failed"
+r2_state_ignores_pending: exit=1 FAILS_AS_EXPECTED | FAIL undrained_pending_is_held: TestUndrainedPendingIsHeld:664: r.state == "held" && r.pending == 1 && r.queued == 0
+r2_state_ignores_unconfirmed: exit=1 FAILS_AS_EXPECTED | FAIL confirmation_retried_after_ack: TestConfirmationRetriedAfterAck:492: r.state == "held" && r.unconfirmed == 1 && r.queued == 0 && r.pending == 0
+r2_sent_not_skipped: exit=1 FAILS_AS_EXPECTED | FAIL drain_skips_sent_rows: TestDrainSkipsSentRows:641: t.requests[2].first == "/v1/push" && t.requests[2].second.find("\"op-3\"") != std::string::npos && t.requests[2].second.find("\"op-1\"") == std::string::npos
+r2_store_pending_zero: exit=1 FAILS_AS_EXPECTED | FAIL ack_queued_replace_is_outstanding: TestAckQueuedReplaceIsOutstanding:180: b.pending == 1 && b.queued == 0 && b.suspended == 0 && b.unconfirmed == 1
+r2_store_unconfirmed_zero: exit=1 FAILS_AS_EXPECTED | FAIL ack_queued_replace_is_outstanding: TestAckQueuedReplaceIsOutstanding:180: b.pending == 1 && b.queued == 0 && b.suspended == 0 && b.unconfirmed == 1
+r2_no_drain: exit=1 FAILS_AS_EXPECTED | FAIL ack_queued_replace_drains: TestAckQueuedReplaceDrains:608: t.requests[2].first == "/v1/push" && t.requests[2].second.find("\"op-2\"") != std::string::npos && t.requests[2].second.find("\"replace\"") != std::string::npos && t.requests[2].second.find("\"op-1\"") == std::string::npos
+
+# Integration: it_no_drain - r2_no_drain copy's sync-integration-driver;
+# tests/sync/run.sh with SURF_SYNC_DRIVER=<copy driver>: exit 1
+{"device":"device A","step":"retitle visit","url":"https://example.com/arrives"}
+{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"pending":1,"queued":0,"sealed":1,"state":"held","suspended":0,"unconfirmed":0}
+AssertionError [ERR_ASSERTION]: device A sync: {"acknowledged":1,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"pending":1,"queued":0,"sealed":1,"state":"held","suspended":0,"unconfirmed":0}
+'held' !== 'synced'

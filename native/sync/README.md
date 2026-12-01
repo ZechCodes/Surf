@@ -40,6 +40,9 @@ It does not depend on the browser, OS, network library or key store. Linux and m
    - `rejected` operations stay queued, and their codes are reported in `held`.
    - A clear is only resolved by the pulled control event (`LearnClear`).
    - Push pages forward through the outbox by rowid (`Uploadable(after)`). Rejected rows and accepted clears stay behind the page cursor, so a full page of held rows never hides a later visit or delete.
+   - **Drain.** Acknowledging a create whose title changed before its receipt makes the #7 Store queue a `replace`. After each push pass, the client re-checks `Pending()`. If anything is eligible, it seals it and pushes again, for up to 3 passes per round.
+     - Each pass rescans from the start of the outbox, because SQLite may reuse the acknowledged row's rowid for the replace.
+     - Ops already sent this round are skipped, so held rows are not resent.
 5. **Pull.**
    - The client follows `page_token` and checks the stream and that `seq` ascends.
    - Before a page commits, the client checks that the cursor carries a decimal `seq` at or above the durable cursor. A `has_more` page must also advance the cursor and carry a nonempty `page_token`. Otherwise the round stops with `invalid_pull_response` and nothing from that page is applied.
@@ -52,7 +55,11 @@ It does not depend on the browser, OS, network library or key store. Linux and m
 `Report.state` is one of the following:
 
 - `synced`: converged, nothing outstanding.
-- `held`: the round completed, but `queued` (sealed, not acknowledged: rejected uploads) or `suspended` (seal attempted under an older fence) work remains.
+- `held`: the round completed but has not converged; retry later. One or more of these counts is nonzero:
+  - `pending`: eligible unsealed intents left after the drain;
+  - `queued`: sealed but not acknowledged, e.g. rejected uploads;
+  - `suspended`: seal attempted under an older fence;
+  - `unconfirmed`: committed seals whose `seal_committed` is still owed.
 - `offline`: no HTTP response.
 - `retry`: 429/503 with `retry_after_ms`.
 - `suspended`: helper status unavailable; capture suspended.
@@ -64,17 +71,18 @@ Pacing is the scheduler's job: `BackoffMs(attempt, uniform, retry_after_ms)` giv
 
 ## Tests
 
-- **Unit tests:** `cmake -S native/sync -B out && cmake --build out && out/sync-tests` runs 18 tests with in-memory fakes for all three ports.
-- **Store tests:** after `tests/sync/prepare.sh`, run `.local/sync-it/build/sync/store-history-tests`. These are 4 `StoreHistory` tests over the pinned #7 Store on SQLite:
+- **Unit tests:** `cmake -S native/sync -B out && cmake --build out && out/sync-tests` runs 21 tests with in-memory fakes for all three ports.
+- **Store tests:** after `tests/sync/prepare.sh`, run `.local/sync-it/build/sync/store-history-tests`. These are 5 `StoreHistory` tests over the pinned #7 Store on SQLite:
   - an ambiguous seal keeps its fence across a re-login;
   - the unconfirmed record outlives the ack;
   - suspension keeps the binding and bytes;
-  - held rows do not starve later uploads.
+  - held rows do not starve later uploads;
+  - a title change before the create receipt becomes a replace that is counted as pending, with the create's confirmation counted as unconfirmed.
 - **Two-client integration:** run `tests/sync/prepare.sh` and then `tests/sync/run.sh`.
   - `prepare.sh` extracts the pinned #7 (c8eb0f0), #9 (c0bd192) and #8 (ef4a22f) sources into the ignored `.local/sync-it`, then builds them.
   - `run.sh` starts the production worker bundle in Miniflare, an isolated GNOME Secret Service, and two labelled devices. Each device has its own helper profile, SQLite history DB, device id and fixture JWT.
   - Every native call is a fresh process.
-  - The test covers a visit arriving, offline changes (capture, delete, re-login fence bump) catching up, and the deletion persisting across offline and reconnect cycles.
+  - The test covers a visit arriving with a title changed before its create receipt (the replace reaches the peer in the same round), offline changes (capture, delete, re-login fence bump) catching up, and the deletion persisting across offline and reconnect cycles.
   - Replay from a clean checkout:
     ```sh
     tests/sync/prepare.sh && tests/sync/run.sh   # prints {"status":"passed",...}, exit 0
@@ -83,6 +91,7 @@ Pacing is the scheduler's job: `BackoffMs(attempt, uniform, retry_after_ms)` giv
     - `two-client.log` is the passing run.
     - `control-refence-disabled.log` and `control-remote-delete-dropped.log` are negative controls. Each one fails the same test when Refence or remote-delete application is disabled in an untracked copy.
     - `review-39-controls.log` covers the review #39 fixes: 11 unit/store mutations each fail their test, and dropping the seal confirmation fails the two-client run on `unconfirmed_seals`.
+    - `review-39-r2-controls.log` re-runs those 11 at the current tree and adds 6 more for the revision-2 findings: the drain, counting pending/unconfirmed in the state, skipping sent rows, and the Store counts. Disabling the drain also fails the two-client run: the round reports `held` with `pending: 1`.
   - Credentials are fixture JWTs signed by a key generated in that process. No production credentials or deployment are involved.
 
 ## Remaining browser hookup (behind the #7 and #9 acceptance)

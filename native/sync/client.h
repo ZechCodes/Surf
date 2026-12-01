@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,10 +39,12 @@ struct Intent {
 struct Sealed {
   std::string op, wire;
 };
-// Work still queued after a round (round state `held` when nonzero).
+// Work still outstanding after a round (round state `held` when nonzero).
 struct Backlog {
-  int queued = 0;     // Sealed bytes of this binding not yet acknowledged.
-  int suspended = 0;  // Seal attempted under an older fence: kept as is.
+  int pending = 0;      // Unsealed intents eligible at the current fence.
+  int queued = 0;       // Sealed bytes of this binding not yet acknowledged.
+  int suspended = 0;    // Seal attempted under an older fence: kept as is.
+  int unconfirmed = 0;  // Committed seals the helper has not confirmed.
 };
 // Mirrors surf::history::Record (one verified, decoded visit).
 struct Record {
@@ -164,8 +167,8 @@ class Transport {
 
 struct Report {
   // synced | held | offline | retry | suspended | disabled | not_enrolled |
-  // stopped. `held`: the round completed but `queued`/`suspended` work
-  // remains (rejected uploads, suspended seals); not converged.
+  // stopped. `held`: the round completed but pending/queued/suspended/
+  // unconfirmed work remains; not converged, retry later.
   std::string state;
   std::string code;  // Stable stop/retry code, never content.
   int sealed = 0;
@@ -175,7 +178,7 @@ struct Report {
   int applied = 0, deleted = 0, cleared = 0;
   int64_t cursor = 0;
   int64_t retry_after_ms = -1;
-  int queued = 0, suspended = 0;
+  int pending = 0, queued = 0, suspended = 0, unconfirmed = 0;
   Json ToJson() const;
 };
 
@@ -205,7 +208,7 @@ class Client {
   void Confirm(Report* report);
   bool SealPending(const Authority& authority, Report* report);
   bool Handshake(const Authority& authority, Report* report);
-  bool Push(Report* report);
+  bool Push(Report* report, std::set<std::string>* sent);
   bool Pull(Authority* authority, Report* report);
   bool Failed(const Response& response, Report* report);
   History& history_;

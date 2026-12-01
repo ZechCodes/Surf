@@ -132,6 +132,29 @@ Json Run(const Json& init) {
       throw Error("delete_failed");
     return Json::Obj({{"deleted", true}});
   }
+  if (action == "retitle") {
+    // Browser title update of a captured visit (#7 UpdateTitle), one txn.
+    const std::string id = Scalar(
+        db,
+        "SELECT local_visit FROM surf_history_visits WHERE url=? AND "
+        "local_visit IS NOT NULL",
+        {command.at("url").str()});
+    if (id.empty())
+      throw Error("no_such_visit");
+    const std::string title = command.at("title").str();
+    surf::history::Record r;
+    if (!store.GetRecord(std::stoll(id), &r))
+      throw Error("no_such_visit");
+    Json payload = surf::sync::Parse(r.payload);
+    payload["title"] = title;
+    if (!Transaction(db, [&] {
+          return visits.SetTitle(std::stoll(id), title) &&
+                 store.UpdateTitle(std::stoll(id), title,
+                                   surf::sync::Canonical(payload));
+        }))
+      throw Error("retitle_failed");
+    return Json::Obj({{"retitled", true}});
+  }
   if (action == "sync") {
     surf::sync::StoreHistory history(
         store, db, [&](const std::function<bool()>& body) {

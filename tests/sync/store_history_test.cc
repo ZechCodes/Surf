@@ -37,7 +37,7 @@ struct Device {
   Authority At(const std::string& fence, bool enabled = true) {
     return {"acct", "strm", "dev-a", fence, 1, enabled};
   }
-  void Capture() {
+  int64_t Capture() {
     char uuid[37];
     std::snprintf(uuid, sizeof uuid, "00000000-0000-4000-8000-%012d",
                   ++captured);
@@ -50,10 +50,12 @@ struct Device {
     r.transition = "link";
     r.redirects = Canonical(Json::Arr({r.url}));
     r.payload = Canonical(Json::Obj({{"visit_id", r.entity}, {"url", r.url}}));
+    int64_t id = 0;
     REQUIRE(Transaction(db, [&] {
-      const int64_t id = visits.Insert(r);
+      id = visits.Insert(r);
       return id > 0 && store.Capture(id, std::string("capture:") + uuid, r);
     }));
+    return id;
   }
   std::string Count(const std::string& where) {
     return Scalar(db, "SELECT COUNT(*) FROM surf_history_outbox WHERE " + where);
@@ -151,6 +153,43 @@ void TestHeldRowsDoNotStarve() {
   REQUIRE(d.history.Outstanding(&b) && b.queued == 101 && b.suspended == 0);
 }
 
+// Review #39 r2: a title changed before the create receipt is queued as a
+// replace by the acknowledgment; the backlog must count it (not `synced`),
+// and unconfirmed helper work is counted too.
+void TestAckQueuedReplaceIsOutstanding() {
+  Device d;
+  REQUIRE(d.history.SetAuthority(d.At("5")));
+  const int64_t visit = d.Capture();
+  d.SealAll();
+  std::vector<Intent> ready;
+  REQUIRE(d.history.Uploadable(0, &ready) && ready.size() == 1);
+  const std::string create = ready[0].op;
+  REQUIRE(Transaction(d.db, [&] {
+    return d.store.UpdateTitle(
+        visit, "renamed",
+        Canonical(Json::Obj({{"visit_id", ready[0].entity},
+                             {"title", "renamed"}})));
+  }));
+  REQUIRE(d.Count("state='pending'") == "0");  // coalesced behind the create
+  REQUIRE(d.history.Acknowledge({{create, "accepted", 1}}));
+  std::vector<Intent> pending;
+  REQUIRE(d.history.Pending(&pending) && pending.size() == 1);
+  REQUIRE(pending[0].kind == "replace" && pending[0].base_seq == "1");
+  Backlog b;
+  REQUIRE(d.history.Outstanding(&b));
+  REQUIRE(b.pending == 1 && b.queued == 0 && b.suspended == 0 &&
+          b.unconfirmed == 1);  // the create's confirmation is still owed
+  REQUIRE(d.history.Confirmed(create));
+  d.SealAll();
+  REQUIRE(d.history.Outstanding(&b));
+  REQUIRE(b.pending == 0 && b.queued == 1 && b.unconfirmed == 1);
+  // The outbox order is a rowid: the replace may reuse the acknowledged
+  // create's slot, so a push cursor cannot carry across acknowledgments.
+  std::vector<Intent> replace;
+  REQUIRE(d.history.Uploadable(0, &replace) && replace.size() == 1);
+  REQUIRE(replace[0].kind == "replace" && replace[0].order <= ready[0].order);
+}
+
 }  // namespace
 
 int main() {
@@ -160,7 +199,9 @@ int main() {
            {"ambiguous_seal_keeps_fence", TestAmbiguousSealKeepsFence},
            {"confirmation_outlives_ack", TestConfirmationOutlivesAck},
            {"suspend_keeps_binding_and_bytes", TestSuspendKeepsBindingAndBytes},
-           {"held_rows_do_not_starve", TestHeldRowsDoNotStarve}}) {
+           {"held_rows_do_not_starve", TestHeldRowsDoNotStarve},
+           {"ack_queued_replace_is_outstanding",
+            TestAckQueuedReplaceIsOutstanding}}) {
     try {
       test();
       ++passed;

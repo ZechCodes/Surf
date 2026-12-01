@@ -118,6 +118,7 @@ class Device {
     note(this.label, 'capture visit', {url});
     return r;
   }
+  async retitle(url, title) { await this.run({action: 'retitle', url, title}); note(this.label, 'retitle visit', {url}); }
   async remove(url) { await this.run({action: 'delete', url}); note(this.label, 'delete visit', {url}); }
   async sync(expect = 'synced') {
     const r = await this.run({action: 'sync'});
@@ -125,6 +126,7 @@ class Device {
     assert.equal(r.state, expect, `${this.label} sync: ${JSON.stringify(r)}`);
     return r;
   }
+  async titles() { return Object.fromEntries((await this.run({action: 'state'})).visits.map(v => [v.url, v.title])); }
   async urls() { return (await this.run({action: 'state'})).visits.map(v => v.url); }
   async state() { return this.run({action: 'state'}); }
 }
@@ -160,14 +162,19 @@ try {
   assert.notEqual(A.device, B.device);
 
   // ---- 1. A visit arrives on the other device. -----------------------------
+  // Its title changes before the create receipt (review #39): #7 queues the
+  // replace when the create is acknowledged, and the same round drains it.
   await A.sync(); await B.sync();
   await A.visit(X, 'Arrives');
+  await A.retitle(X, 'Arrives (renamed)');
   const pushed = await A.sync();
-  assert.equal(pushed.sealed, 1); assert.equal(pushed.acknowledged, 1);
+  assert.equal(pushed.sealed, 2); assert.equal(pushed.acknowledged, 2);  // create, replace
+  assert.equal(pushed.pending, 0); assert.equal(pushed.unconfirmed, 0);
   const arrived = await B.sync();
-  assert.equal(arrived.applied, 1);
+  assert.equal(arrived.applied, 2);
   assert.deepEqual(await B.urls(), [X]);
-  note('device B', 'RESULT visit arrived', {url: X});
+  assert.equal((await B.titles())[X], 'Arrives (renamed)');
+  note('device B', 'RESULT visit arrived with its later title', {url: X});
 
   // ---- 2. Offline changes catch up. ----------------------------------------
   B.online = false;

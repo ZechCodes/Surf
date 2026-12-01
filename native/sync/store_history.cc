@@ -190,13 +190,23 @@ bool StoreHistory::Outstanding(Backlog* backlog) {
               "surf_sync_seal s USING(op) WHERE o.state='pending' AND "
               "o.wire IS NULL AND s.wire IS NULL AND o.fence!=(SELECT value "
               "FROM surf_history_meta WHERE key='fence') AND " +
-              kBinding + ")",
+              kBinding +
+              // Same predicate as #7 Store::Pending: what the next seal pass
+              // would pick up (e.g. a replace queued by an acknowledgment).
+              "),(SELECT COUNT(*) FROM surf_history_outbox WHERE "
+              "state='pending' AND (SELECT value FROM surf_history_meta "
+              "WHERE key='enabled')='1' AND fence=(SELECT value FROM "
+              "surf_history_meta WHERE key='fence')),(SELECT COUNT(*) FROM "
+              "surf_sync_seal WHERE wire IS NOT NULL)",
           {}, &rows) ||
-      rows.size() != 1)
+      rows.size() != 1 || rows[0].size() != 4)
     return false;
   backlog->queued = static_cast<int>(Number(rows[0][0]));
   backlog->suspended = static_cast<int>(Number(rows[0][1]));
-  return backlog->queued >= 0 && backlog->suspended >= 0;
+  backlog->pending = static_cast<int>(Number(rows[0][2]));
+  backlog->unconfirmed = static_cast<int>(Number(rows[0][3]));
+  return backlog->queued >= 0 && backlog->suspended >= 0 &&
+         backlog->pending >= 0 && backlog->unconfirmed >= 0;
 }
 bool StoreHistory::Acknowledge(const std::vector<Receipt>& receipts) {
   return run_([&] {

@@ -10,6 +10,8 @@ namespace {
 constexpr char kCollection[] = "history.visit";
 constexpr size_t kMaxBody = 1048576;
 constexpr size_t kMaxBatch = 100;
+// Seal+push passes per round: covers an ack-queued replace and its follow-up.
+constexpr int kDrainPasses = 3;
 constexpr int64_t kMaxBackoffMs = 300000;
 
 const Json& Capabilities() {
@@ -86,8 +88,10 @@ Json Report::ToJson() const {
   for (const auto& h : held)
     held_codes.push_back(h);
   Json out = Json::Obj({{"state", state},
+                        {"pending", pending},
                         {"queued", queued},
                         {"suspended", suspended},
+                        {"unconfirmed", unconfirmed},
                         {"sealed", sealed},
                         {"acknowledged", acknowledged},
                         {"held", held_codes},
@@ -225,8 +229,29 @@ Report Client::Round() {
   Confirm(&report);
   if (!SealPending(authority, &report))
     return report;
-  if (!Handshake(authority, &report) || !Push(&report) ||
-      !Pull(&authority, &report))
+  if (!Handshake(authority, &report))
+    return report;
+  // An acknowledged create can queue a title replace (#7 Acknowledge):
+  // seal and push it in this round. Each pass rescans the outbox (SQLite
+  // can reuse an acknowledged row's rowid for the new replace) and skips ops
+  // already sent this round, so held rows are not resent. Anything left
+  // after kDrainPasses is reported.
+  std::set<std::string> sent;
+  for (int pass = 1;; ++pass) {
+    if (!Push(&report, &sent))
+      return report;
+    std::vector<Intent> more;
+    if (!history_.Pending(&more)) {
+      report.state = "stopped";
+      report.code = "history_unavailable";
+      return report;
+    }
+    if (more.empty() || pass == kDrainPasses)
+      break;
+    if (!SealPending(authority, &report))
+      return report;
+  }
+  if (!Pull(&authority, &report))
     return report;
   Backlog backlog;
   if (!history_.Outstanding(&backlog)) {
@@ -234,9 +259,14 @@ Report Client::Round() {
     report.code = "history_unavailable";
     return report;
   }
+  report.pending = backlog.pending;
   report.queued = backlog.queued;
   report.suspended = backlog.suspended;
-  report.state = backlog.queued || backlog.suspended ? "held" : "synced";
+  report.unconfirmed = backlog.unconfirmed;
+  report.state = backlog.pending || backlog.queued || backlog.suspended ||
+                         backlog.unconfirmed
+                     ? "held"
+                     : "synced";
   return report;
 }
 
@@ -404,10 +434,10 @@ bool Client::Handshake(const Authority& authority, Report* report) {
   return true;
 }
 
-bool Client::Push(Report* report) {
-  // Page forward through the outbox once per round. Rejected rows and
-  // accepted clears stay queued behind `after`, so they never starve later
-  // operations.
+bool Client::Push(Report* report, std::set<std::string>* sent) {
+  // Page forward through the outbox by order. Rejected rows and accepted
+  // clears stay queued behind `after`, so they never starve later operations;
+  // rows already sent this round are skipped.
   int64_t after = 0;
   for (;;) {
     std::vector<Intent> ready;
@@ -416,26 +446,36 @@ bool Client::Push(Report* report) {
       report->code = "history_unavailable";
       return false;
     }
+    if (ready.empty())
+      return true;
     std::vector<const Intent*> batch;
     size_t size = 32;
+    int64_t last = after;
     for (const auto& i : ready) {
+      if (sent->count(i.op)) {
+        last = i.order;
+        continue;
+      }
       if (i.kind == "clear" && !batch.empty())
         break;  // Clear travels alone.
       if (batch.size() == kMaxBatch || size + i.wire.size() + 1 > kMaxBody)
         break;
       batch.push_back(&i);
       size += i.wire.size() + 1;
+      last = i.order;
       if (i.kind == "clear")
         break;
     }
-    if (batch.empty())
-      return true;
-    if (batch.back()->order <= after) {
+    if (last <= after) {  // No progress: the port broke its ordering.
       report->state = "stopped";
       report->code = "history_unavailable";
       return false;
     }
-    after = batch.back()->order;
+    after = last;
+    if (batch.empty())
+      continue;
+    for (const auto* i : batch)
+      sent->insert(i->op);
     // Exact stored bytes, never re-serialized.
     std::string body = "{\"operations\":[";
     for (size_t k = 0; k < batch.size(); ++k) {
