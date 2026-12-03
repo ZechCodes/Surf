@@ -1,0 +1,35 @@
+{"device":"device A","step":"enrolled","status":"ready"}
+{"device":"device B","step":"paired","status":"ready"}
+{"device":"device A","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":0,"cleared":0,"cursor":0,"deleted":0,"events":0,"held":[],"sealed":0,"state":"synced"}
+{"device":"device A","step":"capture visit","url":"https://example.com/arrives"}
+{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"sealed":1,"state":"synced"}
+{"device":"device B","step":"sync (online)","acknowledged":0,"applied":1,"cleared":0,"cursor":1,"deleted":0,"events":1,"held":[],"sealed":0,"state":"synced"}
+{"device":"device B","step":"RESULT visit arrived","url":"https://example.com/arrives"}
+{"device":"device B","step":"capture visit","url":"https://example.org/offline-b"}
+{"device":"device B","step":"delete visit","url":"https://example.com/arrives"}
+{"device":"device B","step":"sync (offline)","acknowledged":0,"applied":0,"cleared":0,"code":"network_unavailable","cursor":1,"deleted":0,"events":0,"held":[],"sealed":2,"state":"offline"}
+{"device":"device B","step":"capture visit","url":"https://example.org/after-reauth"}
+{"device":"device B","step":"helper re-login while offline","fence_before":5,"fence_after":6}
+{"device":"device A","step":"capture visit","url":"https://example.net/while-b-offline"}
+{"device":"device A","step":"sync (online)","acknowledged":1,"applied":1,"cleared":0,"cursor":2,"deleted":0,"events":1,"held":[],"sealed":1,"state":"synced"}
+{"device":"device B","step":"sync (online)","acknowledged":2,"applied":2,"cleared":0,"cursor":4,"deleted":1,"events":3,"held":[],"sealed":0,"state":"synced"}
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+0 !== 1
+
+    at file:///home/zech/Projects/.build-worktrees/workspaces/proj-7/build-the-de-886df31c-153b-4159-ab96-8e38291296a6/surf-code/tests/sync/two_client.mjs:190:10
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 0,
+  expected: 1,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.12.1
