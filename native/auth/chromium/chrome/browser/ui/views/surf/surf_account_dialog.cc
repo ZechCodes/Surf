@@ -247,9 +247,10 @@ private:
 #if BUILDFLAG(IS_MAC)
       else if (error == "secret_store_locked")
         message += "Unlock your login keychain to continue.";
-      else if (error == "secret_store_missing" ||
-               error == "secret_store_unavailable")
+      else if (error == "secret_store_missing")
         message += "An unlocked macOS login keychain is required.";
+      else if (error == "secret_store_unavailable")
+        message += "Surf cannot use the macOS login keychain.";
 #else
       else if (error == "secret_store_locked")
         message += "Unlock your system keyring to continue.";

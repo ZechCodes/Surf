@@ -17,6 +17,7 @@ steps below are for the arm64 Mac that will do that.
 | Browser lookup | `pipe2` does not exist on macOS, so the browser uses `pipe` plus `FD_CLOEXEC`. The lookup is unchanged: `DIR_EXE/surf-auth-service`, which on macOS is `Surf.app/Contents/MacOS/` | `native/auth/chromium/.../surf_account_client.cc`, `patches/chromium/0005-surf-account.patch` |
 | Bundle placement | GN `bundle_data` copies the wrapper-built helper into `Surf.app/Contents/MacOS/surf-auth-service`. The `chrome_app` bundle depends on it, so it is inside the app before the runtime inventory is taken | `patches/chromium/0007-surf-native-registration.patch` |
 | Build wrapper | `surf.py build --target mac-arm64` (and `mac-x64`) builds the helper first. It refuses a helper that is not single-architecture or that links anything outside `/usr/lib` and `/System/Library`. After Ninja it checks that the bundled copy and the runtime inventory entry both match the hash it built, and it records `auth_helper_sha256` in provenance | `scripts/surf.py`, `tests/bootstrap/test_mac_helper.py` |
+| Vault interaction policy | `keychain-policy-tests` (in `ctest`, every platform) runs the policy in `keychain_policy.h` against a fake Keychain: each operation runs once with interaction off, never retried; interaction-required fails as `secret_store_locked` or `secret_store_unavailable`, including a lock right after the status check | `native/auth/keychain_policy.h`, `native/auth/tests/keychain_policy_test.cc` |
 | Native vault check | `keychain-vault-check` exercises the vault on a throwaway profile id: save, replace, load, capacity limit and erase, with a decoy keychain holding a same-named item first in the search list. `--lock-test` locks the keychain after the vault opened and checks that a synthetic secret is refused and appears in no scanned file; `--after-unlock` checks the earlier item survives. Built only on Apple; not part of `ctest` | `native/auth/tests/keychain_vault_check.cc` |
 | Browser launch | `LaunchOptions.kill_on_parent_death` exists only on Linux and ChromeOS in the pinned Chromium, so it is set only there | `surf_account_client.cc`, `0005` |
 | Account dialog | Keychain errors name the macOS login keychain instead of the Linux Secret Service | `surf_account_dialog.cc`, `0005` |
@@ -31,9 +32,9 @@ The Mac vault mirrors the libsecret one:
 - **One item per profile.** It is a generic password in the user's default (login) keychain, with service `org.surf.NativeAccount.v1` and account set to the helper's profile id (hash of the canonical profile path). The label is `Surf encrypted history account`.
 - **Value.** The same canonical JSON as on Linux, limited to 512000 bytes (`vault_capacity`).
 - **Only the default keychain.** The vault keeps the default keychain it opened. Every lookup is restricted to it (`kSecMatchSearchList`), a new item is added to it (`kSecUseKeychain`), and update and delete act on the exact item found there, whose keychain is checked again. A same-named item in another keychain on the search list is never read, changed or deleted.
-- **Locked or missing keychain, on every operation.** Each Keychain call first runs with user interaction disallowed. If it needs interaction and the keychain is locked, it fails as `secret_store_locked`. That includes a lock that happens after the vault opened, for example during the sign-in wait before the account is saved. The helper never shows an unlock prompt. No default keychain fails as `secret_store_missing`. Other Keychain errors fail as `secret_store_unavailable` or `secret_store_write_failed`. Nothing falls back to a plaintext file.
+- **Never interactive, on every operation.** Each Keychain call runs exactly once with user interaction disallowed, and is never retried with it allowed (`native/auth/keychain_policy.h`). If a call needs interaction and the keychain is locked at that moment, it fails as `secret_store_locked`. That includes a lock that happens after the vault opened, for example during the sign-in wait before the account is saved. If the keychain is unlocked, the call fails as `secret_store_unavailable`. An earlier unlocked status never permits a prompt. The helper never shows an unlock or access prompt. No default keychain fails as `secret_store_missing`. Other Keychain errors fail as `secret_store_unavailable` or `secret_store_write_failed`. Nothing falls back to a plaintext file.
 - **Which keychain.** It uses the file-based login keychain. The data-protection keychain needs a team-signed `keychain-access-groups` entitlement, and there is no signing identity yet.
-- **The one allowed prompt.** The item's access list trusts the binary that created it. A rebuilt, ad-hoc-signed helper is a different binary. If a call needs interaction while the keychain is unlocked, that can only be this access confirmation, so the call is retried once with interaction allowed and Keychain asks whether `surf-auth-service` may use the item. Deny fails closed. The keychain could in principle be locked in the moment between the lock check and that retry; only then could an unlock prompt appear.
+- **A different helper binary.** The item's access list trusts the binary that created it. A rebuilt, ad-hoc-signed helper is a different binary, so reading the item needs confirmation; the helper does not ask and fails as `secret_store_unavailable` ("Surf cannot use the macOS login keychain."). The sign-in stays stored. To keep it, open Keychain Access, find the `Surf encrypted history account` item, and add the new `surf-auth-service` under Access Control. A Developer ID–signed release keeps one identity across updates; signing is not in this change.
 - **Not Chromium's item.** This is separate from Chromium's own `Surf Safe Storage` item, which #48 tracks.
 
 ### Not in this change
@@ -67,7 +68,7 @@ Record `git rev-parse HEAD` and `sw_vers` with the results.
    ```
 
    Expected results:
-   - `ctest` passes 2/2.
+   - `ctest` passes 3/3. `keychain-policy-tests` runs the vault's interaction policy against a fake Keychain, including a lock right after the status check, and requires that no operation ever runs with interaction allowed.
    - `otool -L` lists only `/usr/lib` and `/System/Library` paths.
 
    **Vault checks, as a disposable macOS user.** Create a separate standard user for steps 1, 5 and 6 so that locking its login keychain and changing its keychain search list leave the operator's own session alone. Log in to it once so it has a login keychain. Then, as that user:
@@ -83,7 +84,7 @@ Record `git rev-parse HEAD` and `sw_vers` with the results.
    - The first command prints `PASS (decoy keychain untouched)`. A disposable decoy keychain with a same-named item was first in the search list and is deleted afterwards.
    - `--lock-test` prints `PASS`. The keychain was locked after the vault opened; Load and Save of a random synthetic secret were refused as `secret_store_locked`; and no regular file under the scan directories, existing files included, contains that secret. Record whether any unlock prompt appeared; none is expected. The scan covers the directories a Surf profile and the helper write to. Create the Surf one first by launching Surf once if it does not exist yet.
    - `--after-unlock` prints `PASS`: the item saved before the lock loads unchanged and is then erased.
-   - Record any other Keychain prompt and which binary it named.
+   - No Keychain prompt of any kind is expected. Record any that appears and which binary it named.
 
 2. **Build.** Run `python3 scripts/surf.py build --target mac-arm64`.
    - It must finish with `Built: …/Surf.app/Contents/MacOS/Surf`.
@@ -120,7 +121,7 @@ Record `git rev-parse HEAD` and `sw_vers` with the results.
      Expected: exit 0. Do not use `-w` or `-g`. That exit code only shows that an item exists.
    - Quit and relaunch Surf; it must still be signed in.
    - Sign out. Expect `remote_revocation` to be `confirmed` or `unconfirmed`, and the dialog to show signed out.
-   - Record any Keychain prompts: which binary asked, and when.
+   - No Keychain prompt is expected. Record any that appears: which binary asked, and when.
 
 6. **Locked Keychain in the installed app.** Run this as the disposable user from step 1, before step 5's sign-out or after signing in again.
    - Quit Surf, lock the login keychain (`security lock-keychain ~/Library/Keychains/login.keychain-db`), relaunch Surf, and open the account dialog.

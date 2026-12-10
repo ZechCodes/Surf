@@ -9,16 +9,14 @@
 // (kSecUseKeychain), and Update/Delete act on the exact item ref found there.
 // An item with the same service/account in another keychain is never touched.
 //
-// Interaction policy, enforced on every operation, not only at open:
-// - Each Keychain call runs first with user interaction disallowed.
-// - If that needs interaction and the keychain is locked (including a lock
-//   during the OAuth wait), the operation fails as secret_store_locked. The
-//   helper never shows an unlock prompt.
-// - If the keychain is unlocked, the only interaction left is the item's
-//   access-control confirmation for a changed helper binary (an ad-hoc-signed
-//   rebuild or update). That one prompt is intentionally allowed: the call is
-//   retried once with interaction allowed. Denying it fails closed.
+// Interaction policy (keychain_policy.h), enforced on every operation, not
+// only at open: each Keychain call runs once with user interaction disallowed
+// and is never retried with it allowed. A call that needs interaction fails
+// closed as secret_store_locked if the keychain is locked at that moment
+// (including a lock during the OAuth wait) and otherwise as
+// secret_store_unavailable. The helper never shows an unlock or access prompt.
 #include "store.h"
+#include "keychain_policy.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 #include <memory>
@@ -54,20 +52,7 @@ CFMutableDictionaryRef Dict() {
   Require(d, "secret_store_unavailable");
   return d;
 }
-// Disallows Keychain UI for this (single-threaded) helper process while in
-// scope, restoring the previous setting afterwards.
-class NoInteraction {
-public:
-  NoInteraction() {
-    Require(SecKeychainGetUserInteractionAllowed(&previous_) == errSecSuccess &&
-                SecKeychainSetUserInteractionAllowed(false) == errSecSuccess,
-            "secret_store_unavailable");
-  }
-  ~NoInteraction() { SecKeychainSetUserInteractionAllowed(previous_); }
-
-private:
-  Boolean previous_ = true;
-};
+static_assert(keychain::kInteractionNotAllowed == errSecInteractionNotAllowed);
 // errSecInteractionNotAllowed never reaches here: Run() maps it.
 [[noreturn]] void Fail(OSStatus, const char *fallback) { throw Error(fallback); }
 class KeychainVault final : public Vault {
@@ -168,16 +153,18 @@ private:
   }
   // The interaction policy described at the top of this file.
   template <class Op> OSStatus Run(Op op) {
-    OSStatus s;
-    {
-      NoInteraction no_ui;
-      s = op();
-    }
-    if (s != errSecInteractionNotAllowed)
-      return s;
-    if (Locked())
-      throw Error("secret_store_locked");
-    return op();
+    return keychain::RunNoninteractive(
+        [](bool &allowed) {
+          Boolean v = true;
+          bool ok = SecKeychainGetUserInteractionAllowed(&v) == errSecSuccess;
+          allowed = v;
+          return ok;
+        },
+        [](bool allowed) {
+          return SecKeychainSetUserInteractionAllowed(allowed) ==
+                 errSecSuccess;
+        },
+        [&]() -> int { return op(); }, [this] { return Locked(); });
   }
   // Class, service, account, restricted to the selected keychain.
   CFMutableDictionaryRef Query() {
