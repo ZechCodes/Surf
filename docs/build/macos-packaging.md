@@ -43,9 +43,14 @@ These are release gates. Nobody should work around them with a developer build.
   only reads `.local/chromium/src/out/Surf-mac-arm64/`, together with the
   `surf-provenance.json` (schema 2) and `surf-runtime-manifest.json` written when
   that build completed.
-- The history sync client (`native/sync`) is a separate portable library. It is
-  not yet linked into the browser, so the sync-enabled checkout packages the same
-  `Surf.app`.
+- The DMG contains whatever overlay the existing build was made from; the
+  report's `overlay_commit` names it. Builds of 955e532 or 8d5ba9b do **not**
+  include history sync in the browser (there `native/sync` is only a portable
+  library). A sync-enabled `Surf.app` needs a fresh native `mac-arm64` build of an
+  overlay carrying the browser patches 0004–0008 (patch 0008 wires sync in).
+  Those patches have not yet been built on a Mac, and on macOS `surf.py build`
+  does not build the Linux-only auth helper. Package that build with the same
+  two commands once it exists.
 
 ## 1. Update the checkout without losing local work
 
