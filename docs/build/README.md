@@ -45,8 +45,9 @@ existing archives are never overwritten. Its `.sha256` and
 JSON sidecars identify the whole archive. Extract it into an empty directory and
 run `./surf` there; preserve the directory structure and executable permissions.
 This is an unsigned Linux developer artifact with host library dependencies,
-not a universal distribution package. macOS packaging is not implemented or
-validated. CI preserves the current Linux archive and provenance separately.
+not a universal distribution package. macOS packaging (an unsigned
+drag-to-Applications DMG) is in [macos-packaging.md](macos-packaging.md) and is
+not yet validated on a Mac. CI preserves the current Linux archive and provenance separately.
 
 `./scripts/surf` starts the compiled browser. The source patch changes the default
 profile to `$XDG_CONFIG_HOME/surf` (normally `~/.config/surf`); an explicit
@@ -145,7 +146,8 @@ path membership, regular file bytes/hash/mode, directory modes, and symlink targ
 and mode. Archive ownership and timestamps are deliberately normalized; hardlinks
 are copied as regular files. Special files, privileged modes, escaping paths and
 paths through symlink directories are rejected. Native Mac framework layouts
-have not been validated against this collector; packaging remains Linux-only.
+have not been validated against this collector; the macOS DMG packager uses it
+for the full `Surf.app` inventory and awaits native results.
 
 Packaging never updates successful-build metadata. It verifies the saved manifest
 hash, current GN graph and output closure, copies to private staging, and verifies
