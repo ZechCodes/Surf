@@ -6,7 +6,9 @@ Chromium headers; integrated browser launch and independent security review are
 still required. Production sign-in remains blocked on the missing compatible
 Surf broker/registered-device exchange (#30) and external staging gates (#27).
 No test result here claims a working production broker, provider deployment,
-complete history transport (#10), or macOS support.
+complete history transport (#10), or macOS support. macOS sources (Keychain
+vault, `store_mac.cc`) are unverified on a Mac; see
+`docs/build/macos-sync-helper.md`.
 
 Build with OpenSSL >=3.2 (HPKE API), libsecret-1 and libcurl development packages:
 

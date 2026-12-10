@@ -43,7 +43,15 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
  
      if (is_win || is_linux || is_chromeos) {
        deps += [ "//components/webapps/isolated_web_apps:scheme" ]
-@@ -2142,3 +2146,12 @@
+@@ -552,6 +556,7 @@
+       ":chrome_app_strings_bundle_data",
+       ":chrome_resources",
+       ":chrome_versioned_bundle_data",
++      ":surf_auth_helper_bundle_data",
+       "//base:compiler_specific",
+       "//base/allocator:early_zone_registration_apple",
+       "//build:branding_buildflags",
+@@ -2142,3 +2147,23 @@
      }
    }
  }
@@ -54,6 +62,17 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 +  copy("surf_auth_helper") {
 +    sources = [ "$root_build_dir/../Surf-native-tools/surf-auth-service" ]
 +    outputs = [ "$root_out_dir/surf-auth-service" ]
++  }
++}
++
++# macOS: the same wrapper-built helper is bundle data of the app itself, so
++# Surf.app/Contents/MacOS/surf-auth-service exists
++# before the successful-build inventory. The browser resolves DIR_EXE, which
++# is Contents/MacOS for the browser process.
++if (is_mac) {
++  bundle_data("surf_auth_helper_bundle_data") {
++    sources = [ "$root_build_dir/../Surf-native-tools/surf-auth-service" ]
++    outputs = [ "{{bundle_executable_dir}}/{{source_file_part}}" ]
 +  }
 +}
 diff --git a/surf/native/history/chromium_database.cc b/surf/native/history/chromium_database.cc

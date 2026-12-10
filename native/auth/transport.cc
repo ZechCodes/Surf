@@ -18,6 +18,32 @@ int64_t NowMs() {
       .count();
 }
 namespace {
+// macOS has no SOCK_CLOEXEC/accept4/MSG_NOSIGNAL; set the equivalents by fcntl
+// and SO_NOSIGPIPE. The helper is single-threaded, so there is no fork race.
+int Cloexec(int fd) {
+  if (fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+int NoSigpipe(int fd) {
+#if defined(__APPLE__)
+  int one = 1;
+  if (fd >= 0 && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one)) {
+    close(fd);
+    return -1;
+  }
+#endif
+  return fd;
+}
+#if defined(__APPLE__)
+constexpr int kNoSignal = 0;
+constexpr char kOpener[] = "/usr/bin/open";
+#else
+constexpr int kNoSignal = MSG_NOSIGNAL;
+constexpr char kOpener[] = "/usr/bin/xdg-open";
+#endif
 struct Curl {
   CURL *p = curl_easy_init();
   ~Curl() { curl_easy_cleanup(p); }
@@ -202,7 +228,7 @@ Json ValidateAccessToken(const std::string &jwt, const Json &c,
 LoginResult Login(const Json &c, const std::string &device,
                   const std::string &scope) {
   ValidateConfig(c);
-  int sock = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  int sock = Cloexec(socket(AF_INET, SOCK_STREAM, 0));
   Require(sock >= 0, "loopback_unavailable");
   struct Close {
     int fd;
@@ -243,7 +269,7 @@ LoginResult Login(const Json &c, const std::string &device,
       dup2(fd, 1);
       dup2(fd, 2);
     }
-    execl("/usr/bin/xdg-open", "xdg-open", url.c_str(),
+    execl(kOpener, kOpener, url.c_str(),
           static_cast<char *>(nullptr));
     _exit(127);
   }
@@ -253,7 +279,7 @@ LoginResult Login(const Json &c, const std::string &device,
           "browser_launch_failed");
   pollfd f{sock, POLLIN, 0};
   Require(poll(&f, 1, 180000) == 1, "login_timed_out");
-  int client = accept4(sock, nullptr, nullptr, SOCK_CLOEXEC);
+  int client = NoSigpipe(Cloexec(accept(sock, nullptr, nullptr)));
   Require(client >= 0, "invalid_redirect");
   Close cg{client};
   timeval timeout{3, 0};
@@ -297,7 +323,7 @@ LoginResult Login(const Json &c, const std::string &device,
   const std::string reply =
       "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: "
       "no-store\r\nConnection: close\r\n\r\nReturn to Surf to continue.\n";
-  send(client, reply.data(), reply.size(), MSG_NOSIGNAL);
+  send(client, reply.data(), reply.size(), kNoSignal);
   auto tokens = TokenResponse(
       Request(c.at("token_endpoint").str(), "",
               Form(Json::Obj({{"grant_type", "authorization_code"},

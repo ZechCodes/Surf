@@ -14,7 +14,7 @@ published here.
 | Patches 0004–0008 applied to the pinned Chromium revision | Checked on Linux: each patch applies in order to `5869fe31…` |
 | Native sources match the files the patches add | Checked on Linux: 26 of 26 identical |
 | Browser built on macOS with these patches | **Not yet.** This branch exists so that a Mac can try it |
-| Sync auth helper (`native/auth`) on macOS | **Not built.** `scripts/surf.py build` only builds it for `linux-x64` |
+| Sync auth helper (`native/auth`) on macOS | **Not built at this commit.** `scripts/surf.py build` only builds it for `linux-x64`. Branch `build/mac-sync-helper` adds the Mac build, Keychain vault and bundle placement (`macos-sync-helper.md`); not yet built natively |
 | Enrolled history sync on macOS | **Unverified.** No macOS helper, Keychain storage or enrolment has been tested |
 | Signing / notarization | None. Developer build only; see `macos-packaging.md` on PR 2 |
 
@@ -76,3 +76,7 @@ git diff --stat f77f13686ffc44a523194e22c0a375697187b3fa HEAD -- $P
 ```
 
 The only difference listed is the 14 deleted files under `native/auth/docs/evidence/`.
+
+The manifest describes the inputs at `8842161`. Branch `build/mac-sync-helper`
+changes some of them on purpose, so this check lists those files there. To see
+exactly what it changes: `git diff --stat 8842161 HEAD -- $P`.

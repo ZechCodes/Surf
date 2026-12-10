@@ -20,6 +20,9 @@ include it in runtime_deps before capturing the successful-build inventory. The
 helper source manifest, ELF hash and `ldd` dependencies are recorded with this
 handoff. Packaging must verify that ELF and its system runtime requirements.
 The test drivers and synthetic credentials must never be packaged.
+On macOS the same wrapper-built helper is GN `bundle_data` of the app, at
+`Surf.app/Contents/MacOS/surf-auth-service` (the browser's `DIR_EXE`); see
+`docs/build/macos-sync-helper.md`.
 
 The browser resolves only `base::DIR_EXE/surf-auth-service`, requires a regular
 executable owned by the current user or root without group/other write bits,
