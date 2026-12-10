@@ -43,6 +43,10 @@ Drag Surf.app onto the Applications folder in this window.
 This build is NOT signed with an Apple Developer ID and NOT notarized. macOS
 Gatekeeper will refuse the first launch of a downloaded copy. To open it:
 System Settings > Privacy & Security > "Surf was blocked..." > Open Anyway.
+If macOS instead says Surf "is damaged and can't be opened" (no Open Anyway
+button), and you have checked the DMG against its .sha256 checksum, remove the
+download quarantine from the installed copy:
+  xattr -dr com.apple.quarantine /Applications/Surf.app
 
 Surf uses its own profile (~/Library/Application Support/Surf), never a Chrome
 profile. Do not disable the sandbox.
@@ -209,6 +213,14 @@ def history_rows(profile, url):
                 (url, url.rstrip('/') + '/'))]
 
 
+def detach(mount):
+    """Detach the DMG; a busy volume gets one forced retry. Raise rather than let
+    temporary-directory cleanup hit the read-only mounted volume."""
+    if host_tool('hdiutil', 'detach', '-quiet', mount, check=False).returncode:
+        time.sleep(2)
+        host_tool('hdiutil', 'detach', '-force', mount)
+
+
 def run_instance(executable, profile, extra, seconds, screenshot):
     """Launch, wait, optionally screenshot, then quit with SIGTERM (Chromium's
     graceful shutdown path) and wait for a clean exit."""
@@ -220,8 +232,11 @@ def run_instance(executable, profile, extra, seconds, screenshot):
     alive = process.poll() is None
     shot = None
     if screenshot and alive:
+        # Exit 0 is not evidence: without Screen Recording permission the image
+        # shows only the desktop. Inspect each PNG for the Surf window.
         shot = {'path': str(screenshot),
-                'exit': host_tool('screencapture', '-x', screenshot, check=False).returncode}
+                'exit': host_tool('screencapture', '-x', screenshot, check=False).returncode,
+                'verified': 'inspect manually: Surf window must be visible'}
     if alive:
         process.send_signal(signal.SIGTERM)
     try:
@@ -268,7 +283,7 @@ def check_install(args):
             applications.mkdir(parents=True, exist_ok=True)
             host_tool('ditto', volume / APP, installed)
         finally:
-            host_tool('hdiutil', 'detach', '-quiet', mount, check=False)
+            detach(mount)
     actual = collect(applications, [APP])
     if actual != expected:
         raise SystemExit('Installed Surf.app differs from the packaged inventory: '

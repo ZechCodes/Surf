@@ -107,6 +107,8 @@ The JSON report records the following:
 ## 3. Install, launch, relaunch with a fresh profile
 
 ```sh
+# Screenshots need System Settings > Privacy & Security > Screen Recording
+# enabled for your terminal app; without it they show only the desktop.
 DMG=$(ls -t .local/artifacts/surf-mac-arm64-*.dmg | head -1)
 (cd .local/artifacts && shasum -a 256 -c "$(basename "${DMG%.dmg}").sha256")
 python3 scripts/package-macos.py check-install --dmg "$DMG" \
@@ -121,7 +123,8 @@ python3 scripts/package-macos.py check-install --dmg "$DMG" \
    `/Applications`, and the embedded inventory must match the report.
 3. Installs `Surf.app` with `ditto` into `~/Applications`, which needs no admin
    rights. Use `--applications /Applications` to test the system folder. It
-   refuses to replace an existing copy unless you pass `--replace`. The
+   refuses to replace an existing copy unless you pass `--replace`, which
+   **deletes** the existing `Surf.app` in that folder before installing. The
    installed bundle must match the packaged inventory exactly.
 4. Records the quarantine attribute, the architectures and the signing status of
    the installed copy.
@@ -155,6 +158,10 @@ Take a screenshot of the History page.
 A DMG that you build locally is not quarantined, so Gatekeeper does not get in
 the way here. A **downloaded** copy is quarantined. Its first launch is refused
 until you allow it under System Settings → Privacy & Security → **Open Anyway**.
+If macOS instead reports that Surf "is damaged and can't be opened" with no Open
+Anyway button (likely when `codesign_verify_exit` in the report is not 0), check
+the DMG against its `.sha256` and then run
+`xattr -dr com.apple.quarantine /Applications/Surf.app`. Report which case you hit.
 That refusal is the expected result for an unsigned build, so report it rather
 than treat it as a failure.
 
@@ -166,7 +173,11 @@ Comment on the GitHub PR with the following:
 - the full JSON printed by `package` (or the error)
 - the `.sha256` line
 - the full JSON printed by `check-install` (or the error) and its exit code
-- the two screenshots, and the manual History screenshot
+- the two screenshots, and the manual History screenshot. Check that the Surf
+  window is visible in each one; an exit code of 0 from `screencapture` proves nothing
+- `signing.codesign_verify_exit` from the reports
+- whether a Keychain access prompt appeared at any launch (Surf may still use
+  Chromium's default "Chromium Safe Storage" item)
 
 If the Mac needs script fixes, publish them as a separate GitHub PR. Don't push
 them to this branch.
