@@ -73,7 +73,12 @@ base::DictValue Invoke(base::FilePath profile, base::DictValue request) {
   options.fds_to_remap = {{child_input.get(), STDIN_FILENO},
                           {child_output.get(), STDOUT_FILENO},
                           {null_fd.get(), STDERR_FILENO}};
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
   options.kill_on_parent_death = true;
+#endif
+  // macOS has no kill_on_parent_death. If the browser dies, the helper's pipes
+  // close and its own bounds end it: the login callback wait is 180 s and the
+  // callback read 3 s.
   // Inherit the desktop DBus session (Linux Secret Service) or the user's
   // security session (macOS Keychain) and external login.
   // No credentials or request contents enter argv or environment.
