@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "native/sync/client.h"
+#include "native/sync/helper_ports.h"
 
 using namespace surf::sync;
 
@@ -664,6 +665,182 @@ void TestUndrainedPendingIsHeld() {
   REQUIRE(r.state == "held" && r.pending == 1 && r.queued == 0);
 }
 
+// The #9 helper as HelperPorts sees it: status/seal/open/seal_committed plus
+// the four fixed sync actions, each scripted with a reply or an error code.
+struct ScriptedHelper {
+  FakeAccount account;
+  std::deque<std::pair<std::string, Json>> sync;  // (error code | "", reply)
+  std::vector<std::string> actions;
+  HelperAccount::Call Call() {
+    return [this](const Json& r) -> Json {
+      const std::string action = r.at("action").str();
+      actions.push_back(action);
+      if (action == "status")
+        return Json::Obj({{"status", "ready"},
+                          {"authority_generation", account.fence},
+                          {"device_id", "dev-a"},
+                          {"binding", Json::Obj({{"account_id", "acct"},
+                                                 {"stream_id", "strm"}})}});
+      if (action == "seal_history") {
+        const std::string wire = account.Seal(
+            r.at("authority_generation").integer(), r.at("header"),
+            r.at("payload"));
+        return Json::Obj({{"op_id", r.at("header").at("op_id")},
+                          {"operation_bytes", wire},
+                          {"authority_generation",
+                           r.at("authority_generation")}});
+      }
+      if (action == "seal_committed") {
+        account.SealCommitted(r.at("op_id").str(),
+                              r.at("operation_bytes").str());
+        return Json::Obj({});
+      }
+      if (action == "open_history")
+        return Json::Obj(
+            {{"payload", account.Open(r.at("operation_bytes").str())}});
+      REQUIRE(action.rfind("sync_", 0) == 0);
+      REQUIRE(r.at("authority_generation").integer() == account.fence);
+      REQUIRE(!sync.empty());
+      auto [code, reply] = sync.front();
+      sync.pop_front();
+      if (!code.empty())
+        throw Error(code);
+      return reply;
+    };
+  }
+};
+
+// 410 through the helper (proof_expired) stops with resync_required and
+// leaves the replica, outbox and cursor exactly as they were.
+void TestHelperProofExpiredKeepsState() {
+  FakeHistory h;
+  h.cursor = 5;
+  h.applied.push_back({});
+  h.pending.push_back(CreateIntent("op-1", "3"));
+  ScriptedHelper helper;
+  helper.sync = {{"", Handshake()}, {"proof_expired", Json()}};
+  HelperPorts ports(helper.Call());
+  const Report r = Client(h, ports, ports).Sync();
+  REQUIRE(r.state == "stopped" && r.code == "resync_required");
+  REQUIRE(r.retry_after_ms == -1);
+  REQUIRE(h.cursor == 5 && h.applied.size() == 1 && h.generation == 1);
+  REQUIRE(h.ready.size() == 1 && h.ready[0].op == "op-1");  // Outbox kept.
+  REQUIRE(h.acked.empty() && helper.account.committed == 1);
+  REQUIRE(helper.actions.back() == "sync_push" && helper.sync.empty());
+  // The next round re-sends the same exact bytes.
+  const std::string wire = h.ready[0].wire;
+  helper.sync = {{"", Handshake()}, {"proof_expired", Json()}};
+  Client(h, ports, ports).Sync();
+  REQUIRE(h.ready.size() == 1 && h.ready[0].wire == wire && h.cursor == 5);
+}
+
+// A retryable helper refusal carries no Retry-After, so the scheduler's
+// delay is exactly the client's own capped, jittered BackoffMs.
+void TestHelperRetryUsesClientBackoff() {
+  for (const char* code : {"rate_limited", "service_unavailable"}) {
+    FakeHistory h;
+    h.cursor = 2;
+    ScriptedHelper helper;
+    helper.sync = {{"", Handshake()},
+                   {"", Page({}, 2)},
+                   {code, Json()}};  // ack refused
+    HelperPorts ports(helper.Call());
+    const Report r = Client(h, ports, ports).Sync();
+    REQUIRE(r.state == "retry" && r.code == code);
+    REQUIRE(r.retry_after_ms == -1);
+    REQUIRE(h.cursor == 2);
+    for (int attempt : {0, 1, 4, 20})
+      REQUIRE(BackoffMs(attempt, 0.5, r.retry_after_ms) ==
+              BackoffMs(attempt, 0.5, -1));
+    REQUIRE(BackoffMs(0, 0.5, r.retry_after_ms) == 500);
+    REQUIRE(BackoffMs(20, 1.0, r.retry_after_ms) == 300000);
+  }
+  // Offline from the helper (network_unavailable) is "offline", not retry.
+  FakeHistory h;
+  ScriptedHelper helper;
+  helper.sync = {{"network_unavailable", Json()}};
+  HelperPorts ports(helper.Call());
+  const Report r = Client(h, ports, ports).Sync();
+  REQUIRE(r.state == "offline" && r.code == "network_unavailable");
+}
+
+// A malformed push receipt from the helper (wrong op_id, short results)
+// stops the round as invalid_push_response with nothing acknowledged: the
+// outbox keeps the exact bytes and the cursor does not move.
+void TestHelperMalformedPushAcksNothing() {
+  for (int variant : {0, 1}) {
+    FakeHistory h;
+    h.cursor = 4;
+    h.pending.push_back(CreateIntent("op-1", "3"));
+    ScriptedHelper helper;
+    Json reply = variant == 0
+        ? Json::Obj({{"results", Json::Arr({Json::Obj({{"op_id", "op-9"},
+                                                       {"status", "accepted"},
+                                                       {"seq", "5"}})})}})
+        : Json::Obj({{"results", Json::Arr({})}});
+    helper.sync = {{"", Handshake()}, {"", reply}};
+    HelperPorts ports(helper.Call());
+    const Report r = Client(h, ports, ports).Sync();
+    REQUIRE(r.state == "stopped" && r.code == "invalid_push_response");
+    REQUIRE(r.acknowledged == 0 && h.acked.empty());
+    REQUIRE(h.cursor == 4);
+    REQUIRE(h.ready.size() == 1 && h.ready[0].op == "op-1");
+    REQUIRE(helper.actions.back() == "sync_push" && helper.sync.empty());
+  }
+}
+
+// R4: a batch split into three helper pushes. Chunk 1 is accepted, chunk 2
+// answers HTTP 200 with an invalid receipt list, chunk 3 is still queued.
+// The adapter fails the batch with invalid_push_response: chunk 3 is never
+// sent, and nothing from the batch (not even chunk 1) is acknowledged.
+void TestHelperMalformedChunkStopsBatch() {
+  for (int variant : {0, 1, 2}) {
+    FakeHistory h;
+    h.cursor = 4;
+    // Escape-heavy ops: ~60 KB raw, ~120 KB inside a helper request. 17 fit
+    // one client batch (< 1 MiB body) but need three helper requests.
+    for (int k = 0; k < 17; ++k) {
+      Intent i = CreateIntent("op-" + std::to_string(k), "3");
+      i.order = k + 1;
+      i.wire = Canonical(Json::Obj({{"op_id", i.op},
+                                    {"q", std::string(30000, '"')}}));
+      h.ready.push_back(i);
+    }
+    ScriptedHelper helper;
+    helper.sync = {{"", Handshake()}};
+    auto base = helper.Call();
+    std::vector<size_t> chunk_sizes;
+    HelperPorts ports([&](const Json& r) -> Json {
+      if (r.at("action").str() != "sync_push")
+        return base(r);
+      const auto& ops = r.at("operations").array();
+      chunk_sizes.push_back(ops.size());
+      Json::Array results;
+      for (const auto& op : ops)
+        results.push_back(Json::Obj({{"op_id", Parse(op.str()).at("op_id")},
+                                     {"status", "accepted"},
+                                     {"seq", "9"}}));
+      if (chunk_sizes.size() == 2) {
+        if (variant == 0)
+          results.pop_back();  // One receipt short.
+        else if (variant == 1)
+          results.front() = Json::Obj({{"op_id", "op-99"},
+                                       {"status", "accepted"},
+                                       {"seq", "9"}});
+        else
+          return Json::Obj({{"ok", true}});  // No receipt list at all.
+      }
+      return Json::Obj({{"results", Json(std::move(results))}});
+    });
+    const Report r = Client(h, ports, ports).Sync();
+    REQUIRE(r.state == "stopped" && r.code == "invalid_push_response");
+    REQUIRE(chunk_sizes.size() == 2);       // Chunk 3 never sent.
+    REQUIRE(chunk_sizes[0] + chunk_sizes[1] < 17);
+    REQUIRE(r.acknowledged == 0 && h.acked.empty());
+    REQUIRE(h.ready.size() == 17 && h.cursor == 4);  // Whole batch kept.
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -691,7 +868,15 @@ int main() {
            {"refence_failure_stops", TestRefenceFailureStops},
            {"ack_queued_replace_drains", TestAckQueuedReplaceDrains},
            {"undrained_pending_is_held", TestUndrainedPendingIsHeld},
-           {"drain_skips_sent_rows", TestDrainSkipsSentRows}}) {
+           {"drain_skips_sent_rows", TestDrainSkipsSentRows},
+           {"helper_proof_expired_keeps_state",
+            TestHelperProofExpiredKeepsState},
+           {"helper_retry_uses_client_backoff",
+            TestHelperRetryUsesClientBackoff},
+           {"helper_malformed_push_acks_nothing",
+            TestHelperMalformedPushAcksNothing},
+           {"helper_malformed_chunk_stops_batch",
+            TestHelperMalformedChunkStopsBatch}}) {
     try {
       test();
       ++passed;

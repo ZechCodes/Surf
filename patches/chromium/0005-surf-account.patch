@@ -1,0 +1,666 @@
+diff --git a/chrome/browser/surf/account/surf_account_client.cc b/chrome/browser/surf/account/surf_account_client.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/surf/account/surf_account_client.cc
+@@ -0,0 +1,170 @@
++#include "chrome/browser/surf/account/surf_account_client.h"
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/files/scoped_file.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "chrome/browser/profiles/profile.h"
++#include <fcntl.h>
++#include <poll.h>
++#include <algorithm>
++#include <string_view>
++#include <vector>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace surf {
++namespace {
++base::DictValue Failure(const char *code) {
++  return base::DictValue().Set("ok", false).Set("error", code);
++}
++base::DictValue Invoke(base::FilePath profile, base::DictValue request) {
++  std::string input;
++  if (!base::JSONWriter::Write(request, &input) || input.size() > 1048576)
++    return Failure("request_too_large");
++  base::FilePath directory;
++  if (!base::PathService::Get(base::DIR_EXE, &directory))
++    return Failure("account_helper_missing");
++  base::FilePath helper = directory.AppendASCII("surf-auth-service");
++  struct stat st{};
++  if (lstat(helper.value().c_str(), &st) || !S_ISREG(st.st_mode) ||
++      (st.st_mode & (S_IWGRP | S_IWOTH)) ||
++      (st.st_uid != getuid() && st.st_uid != 0))
++    return Failure("account_helper_missing_or_unsafe");
++  int in[2], out[2];
++  if (pipe2(in, O_CLOEXEC))
++    return Failure("account_pipe_failed");
++  base::ScopedFD child_input(in[0]), parent_input(in[1]);
++  if (pipe2(out, O_CLOEXEC))
++    return Failure("account_pipe_failed");
++  base::ScopedFD parent_output(out[0]), child_output(out[1]);
++  base::ScopedFD null_fd(open("/dev/null", O_RDWR | O_CLOEXEC));
++  if (!null_fd.is_valid())
++    return Failure("account_pipe_failed");
++  base::CommandLine cmd(helper);
++  cmd.AppendArg("--profile");
++  cmd.AppendArgPath(profile);
++  base::LaunchOptions options;
++  options.fds_to_remap = {{child_input.get(), STDIN_FILENO},
++                          {child_output.get(), STDOUT_FILENO},
++                          {null_fd.get(), STDERR_FILENO}};
++  options.kill_on_parent_death = true;
++  // Inherit the desktop DBus session for Secret Service and external login.
++  // No credentials or request contents enter argv or environment.
++  base::Process process = base::LaunchProcess(cmd, options);
++  child_input.reset();
++  child_output.reset();
++  if (!process.IsValid())
++    return Failure("account_helper_unavailable");
++  fcntl(parent_input.get(), F_SETFL, O_NONBLOCK);
++  fcntl(parent_output.get(), F_SETFL, O_NONBLOCK);
++  const auto deadline = base::TimeTicks::Now() + base::Seconds(240);
++  size_t sent = 0;
++  std::string output;
++  bool eof = false;
++  while (!eof && base::TimeTicks::Now() < deadline) {
++    pollfd fds[2] = {{parent_output.get(), POLLIN, 0},
++                     {parent_input.get(), POLLOUT, 0}};
++    if (poll(fds, 2, 100) < 0)
++      break;
++    if (parent_input.is_valid() && (fds[1].revents & POLLOUT)) {
++      const auto remaining = std::string_view(input).substr(sent);
++      ssize_t n =
++          write(parent_input.get(), remaining.data(), remaining.size());
++      if (n > 0)
++        sent += n;
++      if (sent == input.size())
++        parent_input.reset();
++    }
++    if (fds[0].revents & (POLLIN | POLLHUP)) {
++      char buffer[4096];
++      ssize_t n = read(parent_output.get(), buffer, sizeof(buffer));
++      if (n == 0)
++        eof = true;
++      else if (n > 0)
++        output.append(buffer, n);
++      if (output.size() > 1048576)
++        break;
++    }
++    if (fds[1].revents & (POLLERR | POLLHUP))
++      parent_input.reset();
++  }
++  if (!eof || output.size() > 1048576) {
++    process.Terminate(1, false);
++    return Failure("account_helper_timeout_or_invalid_reply");
++  }
++  int exit_code = -1;
++  if (!process.WaitForExitWithTimeout(base::Seconds(2), &exit_code)) {
++    process.Terminate(1, false);
++    return Failure("account_helper_timeout");
++  }
++  auto reply = base::JSONReader::ReadDict(output, base::JSON_PARSE_RFC);
++  if (!reply || reply->FindInt("protocol").value_or(0) != 1 ||
++      !reply->FindBool("ok").has_value() || (exit_code != 0 && exit_code != 1))
++    return Failure("account_helper_invalid_reply");
++  return std::move(*reply);
++}
++std::vector<AccountActionObserver *> &Observers() {
++  static base::NoDestructor<std::vector<AccountActionObserver *>> observers;
++  return *observers;
++}
++// Copies the list: an observer may remove itself while being notified.
++void NotifyStarted(Profile *profile, const std::string &action) {
++  const std::vector<AccountActionObserver *> observers = Observers();
++  for (AccountActionObserver *observer : observers)
++    if (std::ranges::find(Observers(), observer) != Observers().end())
++      observer->OnAccountActionStarted(profile, action);
++}
++// Holds only a weak profile reference: the helper reply can outlive it.
++void Finish(base::WeakPtr<Profile> profile, std::string action,
++            base::OnceCallback<void(base::DictValue)> callback,
++            base::DictValue reply) {
++  if (Profile *alive = profile.get()) {
++    const std::vector<AccountActionObserver *> observers = Observers();
++    for (AccountActionObserver *observer : observers)
++      if (std::ranges::find(Observers(), observer) != Observers().end())
++        observer->OnAccountActionFinished(alive, action);
++  }
++  std::move(callback).Run(std::move(reply));
++}
++} // namespace
++void AddAccountActionObserver(AccountActionObserver *observer) {
++  if (observer && std::ranges::find(Observers(), observer) == Observers().end())
++    Observers().push_back(observer);
++}
++void RemoveAccountActionObserver(AccountActionObserver *observer) {
++  std::erase(Observers(), observer);
++}
++void RequestAccountAction(Profile *profile, base::DictValue request,
++                          base::OnceCallback<void(base::DictValue)> callback,
++                          AccountActionOrigin origin) {
++  if (!profile || profile->IsOffTheRecord()) {
++    std::move(callback).Run(Failure("private_profile_excluded"));
++    return;
++  }
++  if (origin == AccountActionOrigin::kUser) {
++    const std::string *found = request.FindString("action");
++    std::string action = found ? *found : std::string();
++    // Before the helper can act: observers order their state first.
++    NotifyStarted(profile, action);
++    callback = base::BindOnce(&Finish, profile->GetWeakPtr(),
++                              std::move(action), std::move(callback));
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      // Pipe IO may block; the bounded helper exit wait also uses a base sync
++      // primitive. Keep both allowances on this worker task, never the UI thread.
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&Invoke, profile->GetPath(), std::move(request)),
++      std::move(callback));
++}
++} // namespace surf
+diff --git a/chrome/browser/surf/account/surf_account_client.h b/chrome/browser/surf/account/surf_account_client.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/surf/account/surf_account_client.h
+@@ -0,0 +1,45 @@
++#ifndef CHROME_BROWSER_SURF_ACCOUNT_SURF_ACCOUNT_CLIENT_H_
++#define CHROME_BROWSER_SURF_ACCOUNT_SURF_ACCOUNT_CLIENT_H_
++#include <string>
++
++#include "base/functional/callback_forward.h"
++#include "base/values.h"
++class Profile;
++namespace surf {
++// Who sends an action. kUser (the account UI and any other browser caller) is
++// announced to AccountActionObservers; kService is an observer's own action
++// (history sync's status, sync_*, seal_*, open_history and refresh), which
++// that observer orders itself and which is never announced.
++enum class AccountActionOrigin { kUser, kService };
++// Privileged browser API only. Never expose through WebUI, extensions or pages.
++// Call on UI sequence; completion returns there. History adapters post to their
++// DB sequence and atomically check authority_generation before committing.
++void RequestAccountAction(
++    Profile *profile, base::DictValue request,
++    base::OnceCallback<void(base::DictValue)> callback,
++    AccountActionOrigin origin = AccountActionOrigin::kUser);
++
++// Ordering hook for profile state derived from account actions (#44 history
++// sync binding). Every kUser RequestAccountAction for a regular profile calls
++// OnAccountActionStarted synchronously on the UI sequence before anything is
++// sent to the helper, and OnAccountActionFinished on the UI sequence at most
++// once, immediately before the caller's final callback (which still runs
++// exactly once with the unchanged reply, as before). Finished is skipped only
++// when the profile was destroyed meanwhile (its observers are gone with it).
++// `action` is request["action"], or empty. Observers filter by profile and
++// action; they must not call RequestAccountAction re-entrantly from either.
++class AccountActionObserver {
++public:
++  virtual void OnAccountActionStarted(Profile *profile,
++                                      const std::string &action) = 0;
++  virtual void OnAccountActionFinished(Profile *profile,
++                                       const std::string &action) = 0;
++
++protected:
++  virtual ~AccountActionObserver() = default;
++};
++// UI sequence only. An observer must be removed before it is destroyed.
++void AddAccountActionObserver(AccountActionObserver *observer);
++void RemoveAccountActionObserver(AccountActionObserver *observer);
++} // namespace surf
++#endif
+diff --git a/chrome/browser/ui/views/surf/surf_account_completion.h b/chrome/browser/ui/views/surf/surf_account_completion.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/surf/surf_account_completion.h
+@@ -0,0 +1,94 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#ifndef CHROME_BROWSER_UI_VIEWS_SURF_SURF_ACCOUNT_COMPLETION_H_
++#define CHROME_BROWSER_UI_VIEWS_SURF_SURF_ACCOUNT_COMPLETION_H_
++
++#include <cmath>
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/base64url.h"
++#include "base/uuid.h"
++#include "base/values.h"
++
++namespace surf {
++
++// Helper storage completion is only a candidate for a fresh service bind.
++// It is not proof of History binding, current tokens, or remote acceptance.
++inline std::optional<int64_t> CheckedAccountAuthorityGeneration(double number) {
++  if (!std::isfinite(number) || number < 1 || number > 9007199254740991.0 ||
++      std::trunc(number) != number)
++    return std::nullopt;
++  return static_cast<int64_t>(number);
++}
++
++inline std::optional<int64_t> AccountAuthorityGeneration(
++    const base::Value* value) {
++  if (!value || (!value->is_int() && !value->is_double()))
++    return std::nullopt;
++  return CheckedAccountAuthorityGeneration(value->is_int() ? value->GetInt()
++                                                          : value->GetDouble());
++}
++
++inline bool IsAccountCompletionAction(std::string_view action) {
++  return action == "confirm_recovery" || action == "finish_pair" ||
++         action == "continue_recovery" || action == "finish_trust" ||
++         action == "sign_in" || action == "enable";
++}
++
++inline bool CanRetryAccountBinding(std::string_view code) {
++  // Keep an expected completion only for transient local availability failures.
++  // Authority, consent, authentication and unrecognized failures invalidate it.
++  return code == "history_unavailable" || code == "secret_store_locked" ||
++         code == "secret_store_unavailable" ||
++         code == "account_helper_unavailable" ||
++         code == "account_helper_timeout" ||
++         code == "account_helper_timeout_or_invalid_reply";
++}
++
++inline const base::DictValue* CaptureReadyAccountReply(
++    std::string_view action,
++    const base::DictValue& reply) {
++  if (!IsAccountCompletionAction(action) ||
++      reply.FindInt("protocol") != 1 || reply.FindBool("ok") != true)
++    return nullptr;
++  const auto* result = reply.FindDict("result");
++  if (!result)
++    return nullptr;
++  const auto* status = result->FindString("status");
++  if (!status || *status != "ready" ||
++      result->FindBool("consent") != true ||
++      result->FindBool("authenticated") != true ||
++      result->FindBool("keys_ready") != true ||
++      result->FindBool("recovery_ready") != true ||
++      result->FindBool("rotation_required") != false ||
++      !AccountAuthorityGeneration(result->Find("authority_generation")))
++    return nullptr;
++  const auto* binding = result->FindDict("binding");
++  const auto* device = result->FindString("device_id");
++  if (!binding || !device || !base::Uuid::ParseLowercase(*device).is_valid())
++    return nullptr;
++  const auto* account = binding->FindString("account_id");
++  const auto* stream = binding->FindString("stream_id");
++  const auto* root = binding->FindString("root_signing");
++  if (!account || !stream || !root ||
++      !base::Uuid::ParseLowercase(*account).is_valid() ||
++      !base::Uuid::ParseLowercase(*stream).is_valid())
++    return nullptr;
++  std::string decoded;
++  if (!base::Base64UrlDecode(*root, base::Base64UrlDecodePolicy::DISALLOW_PADDING,
++                            &decoded) || decoded.size() != 32)
++    return nullptr;
++  std::string canonical;
++  base::Base64UrlEncode(decoded, base::Base64UrlEncodePolicy::OMIT_PADDING,
++                        &canonical);
++  if (canonical != *root)
++    return nullptr;
++  // Preserve the entire status, including roster, for service reconciliation.
++  return result;
++}
++
++}  // namespace surf
++
++#endif  // CHROME_BROWSER_UI_VIEWS_SURF_SURF_ACCOUNT_COMPLETION_H_
+diff --git a/chrome/browser/ui/views/surf/surf_account_dialog.cc b/chrome/browser/ui/views/surf/surf_account_dialog.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/surf/surf_account_dialog.cc
+@@ -0,0 +1,325 @@
++#include "chrome/browser/ui/views/surf/surf_account_dialog.h"
++#include <array>
++#include <optional>
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/surf/account/surf_account_client.h"
++#include "chrome/browser/surf/sync/surf_sync_service.h"
++#include "chrome/browser/surf/sync/surf_sync_service_factory.h"
++#include "chrome/browser/ui/views/surf/surf_account_completion.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "ui/base/base_window.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/simple_combobox_model.h"
++#include "ui/base/mojom/dialog_button.mojom.h"
++#include "ui/base/mojom/ui_base_types.mojom-shared.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/combobox/combobox.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/textarea/textarea.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/window/dialog_delegate.h"
++
++namespace surf {
++namespace {
++std::vector<ui::SimpleComboboxModel::Item>
++Items(std::initializer_list<std::u16string> labels) {
++  std::vector<ui::SimpleComboboxModel::Item> items;
++  for (const auto &label : labels)
++    items.emplace_back(label);
++  return items;
++}
++constexpr std::array kActions = {"status",
++                                    "enable",
++                                    "sign_in",
++                                    "bootstrap",
++                                    "configure_recovery",
++                                    "confirm_recovery",
++                                    "pair_anchor",
++                                    "begin_pair",
++                                    "approve_pair",
++                                    "finish_pair",
++                                    "begin_recovery",
++                                    "continue_recovery",
++                                    "handshake",
++                                    "revoke_device",
++                                    "rotate_keys",
++                                    "retry_lifecycle",
++                                    "disable",
++                                    "sign_out",
++                                    "trust_request",
++                                    "approve_trust",
++                                    "finish_trust"};
++class AccountDialog : public views::View {
++  METADATA_HEADER(AccountDialog, views::View)
++public:
++  explicit AccountDialog(Profile *profile)
++      : profile_(profile), model_(Items({u"Account status",
++                                         u"Enable history sync",
++                                         u"Sign in",
++                                         u"Set up encrypted history",
++                                         u"Save recovery code",
++                                         u"Confirm saved code",
++                                         u"Show pairing account",
++                                         u"Start pairing",
++                                         u"Approve pairing",
++                                         u"Finish pairing",
++                                         u"Recover with saved code",
++                                         u"Continue recovery",
++                                         u"Check connection",
++                                         u"Revoke selected device",
++                                         u"Rotate encryption keys",
++                                         u"Retry pending account change",
++                                         u"Turn sync off",
++                                         u"Sign out",
++                                         u"Request device verification",
++                                         u"Approve device verification",
++                                         u"Finish device verification"})) {
++    SetPreferredSize(gfx::Size(600, 600));
++    SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(20), 12));
++    auto *intro = AddChildView(std::make_unique<views::Label>(
++        u"Browsing works without an account. Sync is optional and encrypts "
++        u"history. "
++        u"Turning sync off keeps your history; it does not delete remote "
++        u"copies."));
++    intro->SetMultiLine(true);
++    intro->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    status_ =
++        AddChildView(std::make_unique<views::Label>(u"Checking this device…"));
++    status_->SetMultiLine(true);
++    status_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    actions_ = AddChildView(std::make_unique<views::Combobox>(&model_));
++    actions_->GetViewAccessibility().SetName(u"Account action");
++    input_ = AddChildView(std::make_unique<views::Textfield>());
++    input_->SetPlaceholderText(u"Recovery code, pairing ticket or device ID");
++    input_->GetViewAccessibility().SetName(u"Account action input");
++    fingerprint_ = AddChildView(std::make_unique<views::Textfield>());
++    fingerprint_->SetPlaceholderText(
++        u"Complete fingerprint shown on the other device");
++    fingerprint_->GetViewAccessibility().SetName(u"Pairing fingerprint");
++    run_ = AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&AccountDialog::Run, base::Unretained(this)),
++        u"Continue"));
++    retry_ = AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&AccountDialog::RetryBinding, base::Unretained(this)),
++        u"Retry sync setup"));
++    retry_->SetVisible(false);
++    output_ = AddChildView(std::make_unique<views::Textarea>());
++    output_->SetReadOnly(true);
++    output_->SetPreferredSize(gfx::Size(560, 200));
++    output_->GetViewAccessibility().SetName(
++        u"Account details and recovery information");
++    if (profile_->IsOffTheRecord()) {
++      status_->SetText(u"Account actions are unavailable in private windows. "
++                       u"Private history never syncs.");
++      run_->SetEnabled(false);
++    } else
++      Send(base::DictValue().Set("action", "status"));
++  }
++
++private:
++  void Run() {
++    const size_t index = actions_->GetSelectedIndex().value_or(0);
++    if (index >= kActions.size())
++      return;
++    const std::string action = kActions[index];
++    base::DictValue request;
++    request.Set("action", action);
++    std::string input = base::UTF16ToUTF8(input_->GetText());
++    if (action == "confirm_recovery" || action == "begin_recovery")
++      request.Set("code", input);
++    if (action == "begin_pair")
++      request.Set("anchor_code", input);
++    if (action == "approve_pair" || action == "approve_trust") {
++      request.Set("ticket", input);
++      request.Set("fingerprint", base::UTF16ToUTF8(fingerprint_->GetText()));
++    }
++    if (action == "finish_pair" || action == "finish_trust")
++      request.Set("receipt", input);
++    if (action == "revoke_device")
++      request.Set("device_id", input);
++    input_->SetText(u"");
++    fingerprint_->SetText(u"");
++    Send(std::move(request));
++  }
++  void Send(base::DictValue request) {
++    const std::string action = *request.FindString("action");
++    retry_reply_.reset();
++    retry_->SetVisible(false);
++    run_->SetEnabled(false);
++    status_->SetText(u"Completing account action…");
++    output_->SetText(u"");
++    RequestAccountAction(
++        profile_, std::move(request),
++        // Keep the completion notification alive if the dialog closes. Only
++        // rendering is weak; the profile still bounds service access.
++        base::BindOnce(&AccountDialog::AccountReply, profile_->GetWeakPtr(),
++                       action, weak_.GetWeakPtr()));
++  }
++
++  static void AccountReply(base::WeakPtr<Profile> profile,
++                           std::string action,
++                           base::WeakPtr<AccountDialog> dialog,
++                           base::DictValue reply) {
++    const auto* result = CaptureReadyAccountReply(action, reply);
++    if (!result) {
++      if (dialog)
++        dialog->Result(std::move(reply));
++      return;
++    }
++    if (dialog) {
++      dialog->retry_action_ = action;
++      dialog->retry_reply_ = reply.Clone();
++      dialog->run_->SetEnabled(false);
++      dialog->retry_->SetEnabled(false);
++      dialog->status_->SetText(
++          u"Preparing history sync. Setup is not complete.");
++    }
++    auto* service = profile
++                        ? SurfSyncServiceFactory::GetForProfile(profile.get())
++                        : nullptr;
++    if (!service) {
++      if (dialog)
++        dialog->BindingResult(std::move(reply), false, "sync_service_unavailable");
++      return;
++    }
++    const auto& binding = *result->FindDict("binding");
++    sync_runner::ExpectedAuthority expected;
++    expected.account = *binding.FindString("account_id");
++    expected.stream = *binding.FindString("stream_id");
++    expected.device = *result->FindString("device_id");
++    expected.authority_generation =
++        *AccountAuthorityGeneration(result->Find("authority_generation"));
++    service->BindAuthority(
++        expected, base::BindOnce(&AccountDialog::BindingResult, dialog,
++                                 std::move(reply)));
++  }
++
++  void RetryBinding() {
++    if (!retry_reply_)
++      return;
++    // Retry only the bind with the original expected identity. Never repeat
++    // enrollment, recovery or key rotation. The service checks fresh status.
++    AccountReply(profile_->GetWeakPtr(), retry_action_, weak_.GetWeakPtr(),
++                 retry_reply_->Clone());
++  }
++
++  void BindingResult(base::DictValue reply, bool bound, const std::string& code) {
++    Result(std::move(reply));
++    const bool invalidated = !CanRetryAccountBinding(code);
++    retry_->SetEnabled(true);
++    retry_->SetVisible(!bound && !invalidated);
++    if (bound) {
++      retry_reply_.reset();
++      status_->SetText(u"History sync is ready for new visits. "
++                       u"Transfer progress is separate.");
++    } else {
++      // A completed account action remains completed. In particular, never
++      // prompt the user to rotate keys or enroll again just to retry a bind.
++      if (invalidated) {
++        retry_reply_.reset();
++        status_->SetText(u"Account action saved. History sync setup is incomplete. "
++                         u"Check the current account status before continuing.");
++      } else {
++        status_->SetText(u"Account action saved. History sync setup is incomplete. "
++                         u"Retry sync setup when ready.");
++      }
++    }
++  }
++
++  void Result(base::DictValue reply) {
++    run_->SetEnabled(true);
++    if (!reply.FindBool("ok").value_or(false)) {
++      const auto *code = reply.FindString("error");
++      std::string message = "History stays on this device. ";
++      const std::string error = code ? *code : "account_unavailable";
++      if (error == "broker_not_configured")
++        message += "A compatible Surf sign-in service is not configured.";
++      else if (error == "secret_store_locked")
++        message += "Unlock your system keyring to continue.";
++      else if (error == "secret_store_missing" ||
++               error == "secret_store_unavailable")
++        message += "An unlocked Linux Secret Service keyring is required.";
++      else if (error == "roster_gap")
++        message += "Device changes need verification from an approved device "
++                   "or a current recovery bundle.";
++      else
++        message += "Account action paused: " + error;
++      status_->SetText(base::UTF8ToUTF16(message));
++      return;
++    }
++    const auto *result = reply.FindDict("result");
++    if (!result) {
++      status_->SetText(u"Account response was incomplete.");
++      return;
++    }
++    const auto *message = result->FindString("message");
++    const auto* state = result->FindString("status");
++    if (state && *state == "ready") {
++      // A helper-ready status alone says nothing about History binding.
++      status_->SetText(u"Account credentials are available. "
++                       u"History sync readiness has not been checked.");
++    } else {
++      status_->SetText(message ? base::UTF8ToUTF16(*message)
++                               : u"Account action completed.");
++    }
++    std::string details;
++    for (const char *field :
++         {"recovery_code", "anchor_code", "ticket", "fingerprint", "receipt"}) {
++      if (const auto *text = result->FindString(field)) {
++        details += *text + "\n\n";
++      }
++    }
++    if (const auto *devices = result->FindList("devices")) {
++      details += "Devices (use the ID to revoke a device):\n";
++      for (const auto &device : *devices) {
++        if (!device.is_dict())
++          continue;
++        const auto *id = device.GetDict().FindString("id");
++        if (id)
++          details += *id + (device.GetDict().FindInt("revoked").value_or(0)
++                                ? " — revoked\n"
++                                : " — enrolled\n");
++      }
++    }
++    output_->SetText(base::UTF8ToUTF16(details));
++  }
++  raw_ptr<Profile> profile_;
++  ui::SimpleComboboxModel model_;
++  raw_ptr<views::Label> status_ = nullptr;
++  raw_ptr<views::Combobox> actions_ = nullptr;
++  raw_ptr<views::Textfield> input_ = nullptr;
++  raw_ptr<views::Textfield> fingerprint_ = nullptr;
++  raw_ptr<views::MdTextButton> run_ = nullptr;
++  raw_ptr<views::MdTextButton> retry_ = nullptr;
++  raw_ptr<views::Textarea> output_ = nullptr;
++  std::string retry_action_;
++  std::optional<base::DictValue> retry_reply_;
++  base::WeakPtrFactory<AccountDialog> weak_{this};
++};
++BEGIN_METADATA(AccountDialog)
++END_METADATA
++} // namespace
++void ShowAccountDialog(BrowserWindowInterface *browser) {
++  if (!browser)
++    return;
++  auto dialog = std::make_unique<views::DialogDelegate>();
++  dialog->SetTitle(u"Surf account · History sync");
++  dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kCancel));
++  dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Close");
++  dialog->SetModalType(ui::mojom::ModalType::kWindow);
++  dialog->SetContentsView(
++      std::make_unique<AccountDialog>(browser->GetProfile()));
++  views::DialogDelegate::CreateDialogWidget(
++      std::move(dialog), nullptr, browser->GetWindow()->GetNativeWindow())
++      ->Show();
++}
++} // namespace surf
+diff --git a/chrome/browser/ui/views/surf/surf_account_dialog.h b/chrome/browser/ui/views/surf/surf_account_dialog.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/surf/surf_account_dialog.h
+@@ -0,0 +1,7 @@
++#ifndef CHROME_BROWSER_UI_VIEWS_SURF_SURF_ACCOUNT_DIALOG_H_
++#define CHROME_BROWSER_UI_VIEWS_SURF_SURF_ACCOUNT_DIALOG_H_
++class BrowserWindowInterface;
++namespace surf {
++void ShowAccountDialog(BrowserWindowInterface *browser);
++}
++#endif

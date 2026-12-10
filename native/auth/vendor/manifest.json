@@ -1,0 +1,16 @@
+{
+  "source_commit": "ef4a22f2708c61a362a701e46eb747b244780c99",
+  "source_workspace": "cloudflare-sync-backend/surf-code",
+  "files": {
+    "contracts/sync/operation.schema.json": "9bd2e52db79577a51c81a685598fc02ef59b87185f0bf6ade41c86a037fae754",
+    "contracts/sync/history.schema.json": "cb5160d97d68113a029c3b8f7f8210676556cb840be4a6658a891120d64a386e",
+    "contracts/sync/envelope-vector.json": "84ad37da4498acec77db1ba5ade8d9c76bf4156890f18e9d2ccb4624a5d28b59",
+    "contracts/sync/check-envelope.mjs": "562b00522ff88add13f0e462a088f9fe270d77cedde9703cb354b0aed0b51118",
+    "docs/sync/privacy-decision.md": "c531e59c49aa64652b62a7b26e1611712bf18782737b39363a6fef1425203ee6",
+    "docs/sync/protocol-v1.md": "e8dd1e16b494f7ecd3b56b108bac771e1c8cc207622310b7ac33dc5aef641270",
+    "docs/sync/threat-model.md": "36a9cd48094b646537357a5e488fd78b65bbdff77db37fd546e1d1b7847f1d76",
+    "docs/backend/api.md": "285104b5038a5985430a76de856c7434f2048baa14314d0220ed76652887ef83",
+    "docs/backend/authentication.md": "36ef89eeb91c5e62b23c91491b3bc3c8e687f9a5c92e75ce164d34e3beaf955e",
+    "docs/backend/operations.md": "e12b3997d2954422967ad2b2a9a328cab442b6b43f6d24683059a444350d6214"
+  }
+}

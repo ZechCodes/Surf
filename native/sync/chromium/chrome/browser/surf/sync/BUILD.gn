@@ -1,0 +1,46 @@
+# Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
+
+# Surf history sync (#44). The portable client in //surf/native/sync reports
+# malformed input by C++ exception, so exceptions are enabled for this target
+# only. Everything else, including the per-profile service in
+# //chrome/browser/ui, stays -fno-exceptions and talks to it solely through
+# surf_sync_runner.h (standard types, nothing throws across it).
+source_set("core") {
+  sources = [
+    "//surf/native/sync/client.cc",
+    "//surf/native/sync/client.h",
+    "//surf/native/sync/helper_ports.cc",
+    "//surf/native/sync/helper_ports.h",
+    "//surf/native/sync/json.cc",
+    "//surf/native/sync/json.h",
+    "//surf/native/sync/store_history.cc",
+    "//surf/native/sync/store_history.h",
+    "surf_sync_runner.cc",
+    "surf_sync_runner.h",
+  ]
+
+  # The portable sources include "native/sync/..." and "native/history/...".
+  include_dirs = [ "//surf" ]
+
+  configs -= [ "//build/config/compiler:no_exceptions" ]
+  configs += [ "//build/config/compiler:exceptions" ]
+
+  # The portable client is reviewed, frozen and shared with the CMake build;
+  # it keeps plain references and function-local statics. Exempt this target
+  # from the Chromium style/raw_ptr and unsafe-buffers plugins and the
+  # exit-time-destructor warning rather than fork it.
+  if (is_clang) {
+    configs -= [
+      "//build/config/clang:find_bad_constructs",
+      "//build/config/clang:unsafe_buffers",
+    ]
+  }
+  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+
+  deps = [
+    "//base",
+    "//components/history/core/browser",
+    "//sql",
+    "//url",
+  ]
+}

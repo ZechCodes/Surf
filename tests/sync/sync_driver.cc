@@ -1,11 +1,12 @@
 // TEST ONLY. One simulated desktop device per process invocation: the real #7
 // history Store on an on-disk SQLite profile plus the portable sync client.
-// Helper actions and backend POSTs are bridged to the Node harness as JSON
-// lines, so every invocation is a process restart over persisted state.
+// Helper actions are bridged to the Node harness as JSON lines, so every
+// invocation is a process restart over persisted state. The client's backend
+// requests go through HelperPorts: the helper's fixed sync actions, with the
+// helper's own endpoint and token. This process never sees a backend token.
 //
 // stdin line 1: {"db": path, "command": {...}}
 // bridge out:   {"helper": request}            reply {"result"} | {"error"}
-//               {"call": path, "body": text}   reply {"status","body"} | {"drop":true}
 // final out:    {"result": ...} | {"error": code}
 #include <sqlite3.h>
 
@@ -16,6 +17,7 @@
 
 #include "native/history/store.h"
 #include "native/sync/client.h"
+#include "native/sync/helper_ports.h"
 #include "native/sync/store_history.h"
 #include "tests/sync/sqlite_fixture.h"
 
@@ -37,22 +39,6 @@ Json Bridge(const Json& out) {
     throw Error("bridge_disconnected");
   return surf::sync::Parse(line);
 }
-
-class BridgeTransport final : public surf::sync::Transport {
- public:
-  surf::sync::Response Post(const std::string& path,
-                            const std::string& body) override {
-    const Json r = Bridge(Json::Obj({{"call", path}, {"body", body}}));
-    surf::sync::Response out;
-    if (r.has("drop"))
-      return out;  // status 0: network unavailable
-    out.status = int(r.at("status").integer());
-    out.body = r.at("body");
-    if (r.has("retry_after_ms"))
-      out.retry_after_ms = r.at("retry_after_ms").integer();
-    return out;
-  }
-};
 
 Json HelperCall(const Json& request) {
   const Json r = Bridge(Json::Obj({{"helper", request}}));
@@ -160,9 +146,8 @@ Json Run(const Json& init) {
         store, db, [&](const std::function<bool()>& body) {
           return Transaction(db, body);
         });
-    surf::sync::HelperAccount account(HelperCall);
-    BridgeTransport transport;
-    surf::sync::Client client(history, account, transport);
+    surf::sync::HelperPorts ports(HelperCall);
+    surf::sync::Client client(history, ports, ports);
     return client.Sync().ToJson();
   }
   if (action == "state") {

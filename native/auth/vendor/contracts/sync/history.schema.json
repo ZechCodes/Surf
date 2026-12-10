@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:surf:sync:history.visit:1",
+  "title": "Decrypted history.visit v1; UTF-8 byte caps also apply",
+  "type": "object",
+  "required": ["visit_id", "navigation_id", "url", "title", "visited_at", "transition", "redirect_chain"],
+  "additionalProperties": true,
+  "properties": {
+    "visit_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "navigation_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "url": {"type": "string", "pattern": "^https?://", "maxLength": 8192},
+    "title": {"type": "string", "maxLength": 4096},
+    "visited_at": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"},
+    "transition": {"enum": ["link", "typed", "reload", "history", "other"]},
+    "redirect_chain": {"type": "array", "maxItems": 20, "items": {"type": "string", "pattern": "^https?://", "maxLength": 8192}}
+  }
+}

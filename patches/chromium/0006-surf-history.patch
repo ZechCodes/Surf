@@ -1,0 +1,463 @@
+--- a/chrome/browser/history/history_tab_helper.cc
++++ b/chrome/browser/history/history_tab_helper.cc
+@@ -527,7 +527,8 @@
+   // which WillNavigate[Main,Sub]Frame will do before this function is called.
+   UMA_HISTOGRAM_BOOLEAN("History.ShouldUpdateHistory",
+                         navigation_handle->ShouldUpdateHistory());
+-  if (!navigation_handle->ShouldUpdateHistory()) {
++  if (!navigation_handle->ShouldUpdateHistory() ||
++      (navigation_handle->IsSameDocument() && navigation_handle->DidReplaceEntry())) {
+     return;
+   }
+ 
+@@ -636,7 +637,9 @@
+                       history::GetTitleSettingWindow())) {
+     history::HistoryService* hs = GetHistoryService();
+     if (hs) {
+-      hs->SetPageTitle(entry->GetVirtualURL(), entry->GetTitleForDisplay());
++      hs->SetPageTitleForVisit(
++          history::ContextIDForWebContents(web_contents()), entry->GetUniqueID(),
++          entry->GetVirtualURL(), entry->GetTitleForDisplay());
+       ++num_title_changes_;
+     }
+   }
+--- a/components/history/core/browser/history_backend.cc
++++ b/components/history/core/browser/history_backend.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "components/history/core/browser/history_backend.h"
++
++#include "surf/native/history/chromium_history.h"
+ 
+ #include <algorithm>
+ #include <functional>
+@@ -1004,6 +1006,13 @@
+     return;
+   }
+ 
++  // A failed BeginSingletonTransaction must never split visit and journal.
++  CHECK(singleton_transaction_ && db_->GetSurfDatabase().HasActiveTransactions());
++
++  // Deduplicate the committed NavigationHandle callback, never by URL/time.
++  if (surf::history::ChromiumHistory(*this, *db_).AlreadyCaptured(request))
++    return;
++
+   // Will be filled with the visit ID of the last addition.
+   VisitID last_visit_id = tracker_.GetLastVisit(
+       request.context_id, request.nav_entry_id, request.referrer);
+@@ -1281,6 +1290,12 @@
+                       last_visit_id);
+   }
+ 
++  if (current_visit_was_successfully_added) {
++    // A failed journal write must not commit an unjournaled eligible visit.
++    // Fatal termination rolls back the enclosing Chromium history transaction.
++    CHECK(surf::history::ChromiumHistory(*this, *db_).Capture(last_visit_id, request));
++  }
++
+   delegate_->NotifyVisitedLinksAdded(request);
+ 
+   ScheduleCommit();
+@@ -1390,7 +1405,7 @@
+   db_->GetStartDate(&first_recorded_time_);
+ 
+   // Start expiring old stuff.
+-  expirer_.StartExpiringOldStuff(base::Days(kExpireDaysThreshold));
++  // Surf retains visits until explicit deletion. Do not start age expiry.
+ }
+ 
+ void HistoryBackend::CloseAllDatabases() {
+@@ -1625,7 +1640,8 @@
+ }
+ 
+ bool HistoryBackend::IsExpiredVisitTime(const base::Time& time) const {
+-  return time < expirer_.GetCurrentExpirationTime();
++  // Downloaded/imported history has the same until-explicit-delete retention.
++  return false;
+ }
+ 
+ // static
+@@ -1633,8 +1649,49 @@
+   return kSyncHistoryForeignVisitsToDeletePerBatch;
+ }
+ 
++void HistoryBackend::BeginSurfNotificationBatch() {
++  CHECK(!surf_deferring_notifications_);
++  CHECK(surf_notifications_.empty());
++  surf_deferring_notifications_ = true;
++}
++
++void HistoryBackend::EndSurfNotificationBatch(bool publish) {
++  CHECK(surf_deferring_notifications_);
++  surf_deferring_notifications_ = false;
++  auto notifications = std::move(surf_notifications_);
++  surf_notifications_.clear();
++  if (publish) {
++    for (auto& notification : notifications) std::move(notification).Run();
++  }
++}
++
++bool HistoryBackend::CommitSurfChanges() {
++  if (!db_) return false;
++  CancelScheduledCommit();
++  bool success = true;
++  if (singleton_transaction_) {
++    success = singleton_transaction_->Commit();
++    singleton_transaction_.reset();
++  }
++  BeginSingletonTransaction();
++  return success;
++}
++
+ sql::Database& HistoryBackend::GetDBForTesting() {
+   return db_->GetDBForTesting();  // IN-TEST
++}
++
++void HistoryBackend::SetPageTitleForVisit(ContextID context_id, int nav_entry_id,
++                                           const GURL& url,
++                                           const std::u16string& title) {
++  if (!db_) return;
++  CHECK(singleton_transaction_ && db_->GetSurfDatabase().HasActiveTransactions());
++  const VisitID visit = tracker_.GetExactVisit(context_id, nav_entry_id, url);
++  if (visit != kInvalidVisitID) {
++    CHECK(surf::history::ChromiumHistory(*this, *db_).UpdateTitle(visit, title));
++  }
++  SetPageTitle(url, title);
++  ScheduleCommit();
+ }
+ 
+ void HistoryBackend::SetPageTitle(const GURL& url,
+@@ -3864,6 +3921,12 @@
+ }
+ 
+ void HistoryBackend::NotifyURLVisited(VisitedURLInfo visited_url_info) {
++  if (surf_deferring_notifications_) {
++    surf_notifications_.push_back(base::BindOnce(&HistoryBackend::NotifyURLVisited,
++        base::Unretained(this), std::move(visited_url_info)));
++    return;
++  }
++
+   for (HistoryBackendObserver& observer : observers_) {
+     observer.OnURLVisited(this, visited_url_info.url_row,
+                           visited_url_info.visit_row);
+@@ -3874,6 +3937,12 @@
+ 
+ void HistoryBackend::NotifyURLsModified(const URLRows& changed_urls,
+                                         bool is_from_expiration) {
++  if (surf_deferring_notifications_) {
++    surf_notifications_.push_back(base::BindOnce(&HistoryBackend::NotifyURLsModified,
++        base::Unretained(this), changed_urls, is_from_expiration));
++    return;
++  }
++
+   for (HistoryBackendObserver& observer : observers_) {
+     observer.OnURLsModified(this, changed_urls, is_from_expiration);
+   }
+@@ -3882,6 +3951,12 @@
+ }
+ 
+ void HistoryBackend::NotifyDeletions(DeletionInfo deletion_info) {
++  if (surf_deferring_notifications_) {
++    surf_notifications_.push_back(base::BindOnce(&HistoryBackend::NotifyDeletions,
++        base::Unretained(this), std::move(deletion_info)));
++    return;
++  }
++
+   std::set<GURL> origins;
+   for (const history::URLRow& row : deletion_info.deleted_rows()) {
+     origins.insert(row.url().DeprecatedGetOriginAsURL());
+@@ -3901,6 +3976,12 @@
+ 
+ void HistoryBackend::NotifyVisitUpdated(const VisitRow& visit,
+                                         VisitUpdateReason reason) {
++  if (surf_deferring_notifications_) {
++    surf_notifications_.push_back(base::BindOnce(&HistoryBackend::NotifyVisitUpdated,
++        base::Unretained(this), visit, reason));
++    return;
++  }
++
+   for (HistoryBackendObserver& observer : observers_) {
+     observer.OnVisitUpdated(visit, reason);
+   }
+@@ -3908,6 +3989,12 @@
+ 
+ void HistoryBackend::NotifyVisitsDeleted(
+     const std::vector<DeletedVisit>& visits) {
++  if (surf_deferring_notifications_) {
++    surf_notifications_.push_back(base::BindOnce(&HistoryBackend::NotifyVisitsDeleted,
++        base::Unretained(this), visits));
++    return;
++  }
++
+   std::vector<DeletedVisitedLink> links;
+   for (const DeletedVisit& visit : visits) {
+     tracker_.RemoveVisitById(visit.visit_row.visit_id);
+@@ -3974,6 +4061,7 @@
+   // invalid data.
+   if (!ClearAllMainHistory(kept_url_rows)) {
+     DLOG(ERROR) << "Main history could not be cleared";
++    return;  // Do not publish an all-history deletion that failed on disk.
+   }
+   kept_url_rows.clear();
+ 
+@@ -4008,33 +4096,36 @@
+ }
+ 
+ bool HistoryBackend::ClearAllMainHistory(const URLRows& kept_urls) {
+-  // Create the duplicate URL table. We will copy the kept URLs into this.
+-  if (!db_->CreateTemporaryURLTable()) {
++  CHECK(singleton_transaction_ && db_->GetSurfDatabase().HasActiveTransactions());
++  auto& database = db_->GetSurfDatabase();
++  if (!database.Execute("SAVEPOINT surf_local_clear"))
+     return false;
+-  }
+-
+-  // Insert the URLs into the temporary table.
+-  for (const auto& url : kept_urls) {
+-    db_->AddTemporaryURL(url);
+-  }
+-
+-  // Replace the original URL table with the temporary one.
+-  if (!db_->CommitTemporaryURLTable()) {
++  const bool prepared = [&] {
++    // Include hidden quarantine and per-visit barriers in the same clear.
++    if (!surf::history::BeforeLocalClear(database) ||
++        !db_->CreateTemporaryURLTable())
++      return false;
++    for (const auto& url : kept_urls) {
++      if (!db_->AddTemporaryURL(url))
++        return false;
++    }
++    return db_->CommitTemporaryURLTable() && db_->RecreateAllTablesButURL();
++  }();
++  if (!prepared)
++    CHECK(database.Execute("ROLLBACK TO surf_local_clear"));
++  CHECK(database.Execute("RELEASE surf_local_clear"));
++  if (!prepared)
+     return false;
+-  }
+-
+-  // Delete the old tables and recreate them empty.
+-  db_->RecreateAllTablesButURL();
+-
+-  // Vacuum to reclaim the space from the dropped tables. This must be done
+-  // when there is no transaction open, and we assume that our long-running
+-  // transaction is currently open.
+-  CommitSingletonTransactionIfItExists();
+-  db_->Vacuum();
++
++  CancelScheduledCommit();
++  const bool committed = singleton_transaction_->Commit();
++  singleton_transaction_.reset();
++  if (committed)
++    db_->Vacuum();
+   BeginSingletonTransaction();
+-  db_->GetStartDate(&first_recorded_time_);
+-
+-  return true;
++  if (committed)
++    db_->GetStartDate(&first_recorded_time_);
++  return committed;
+ }
+ 
+ std::vector<GURL> HistoryBackend::GetCachedRecentRedirectsForPage(
+--- a/components/history/core/browser/history_backend.h
++++ b/components/history/core/browser/history_backend.h
+@@ -282,6 +282,9 @@
+ 
+   // `request.time` must be unique with high probability.
+   void AddPage(const HistoryAddPageArgs& request);
++  void SetPageTitleForVisit(ContextID context_id, int nav_entry_id,
++                            const GURL& url, const std::u16string& title);
++
+   void SetPageTitle(const GURL& url, const std::u16string& title);
+   void AddPageNoVisitForBookmark(const GURL& url, const std::u16string& title);
+   void UpdateWithPageEndTime(ContextID context_id,
+@@ -864,6 +867,11 @@
+   base::Time GetFirstRecordedTimeForTest() { return first_recorded_time_; }
+ 
+   static int GetForeignVisitsToDeletePerBatchForTest();
++
++  // A sync acknowledgement may only follow a successful durable commit.
++  bool CommitSurfChanges();
++  void BeginSurfNotificationBatch();
++  void EndSurfNotificationBatch(bool publish);
+ 
+   sql::Database& GetDBForTesting();
+ 
+@@ -985,6 +993,9 @@
+   // disk and opens a new transaction. This will be called automatically by
+   // ScheduleCommit, or it can be called explicitly if a caller really wants
+   // to write something to disk.
++  bool surf_deferring_notifications_ = false;
++  std::vector<base::OnceClosure> surf_notifications_;
++
+   void Commit();
+ 
+   // Schedules a commit to happen in the future. We do this so that many
+--- a/components/history/core/browser/history_database.cc
++++ b/components/history/core/browser/history_database.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "components/history/core/browser/history_database.h"
++
++#include "surf/native/history/chromium_history.h"
+ 
+ #include <stdint.h>
+ 
+@@ -71,7 +73,7 @@
+     DownloadInterruptReason download_interrupt_reason_crash)
+     : DownloadDatabase(download_interrupt_reason_none,
+                        download_interrupt_reason_crash),
+-      db_(sql::DatabaseOptions()
++      db_(sql::DatabaseOptions().set_enable_triggers(true)
+               // Note that we don't set exclusive locking here. That's done by
+               // BeginExclusiveMode below which is called later (we have to be
+               // in shared mode to start out for the in-memory backend to read
+@@ -173,6 +175,9 @@
+     LogInitFailure(InitStep::VERSION);
+     return version_status;
+   }
++
++  if (!surf::history::InitializeDatabase(db_))
++    return LogInitFailure(InitStep::CREATE_TABLES);
+ 
+   if (!committer.Commit())
+     return LogInitFailure(InitStep::COMMIT);
+@@ -455,7 +460,7 @@
+     return false;
+   }
+ 
+-  return true;
++  return surf::history::InitializeDatabase(db_);
+ }
+ 
+ void HistoryDatabase::Vacuum() {
+--- a/components/history/core/browser/history_database.h
++++ b/components/history/core/browser/history_database.h
+@@ -262,6 +262,9 @@
+   // Returns the sub-database used for storing Sync metadata for Journeys.
+   journeys::JourneysSyncMetadataDatabase* GetJourneysMetadataDB();
+ 
++  // Surf metadata shares this connection and its transaction boundaries.
++  sql::Database& GetSurfDatabase() { return db_; }
++
+   sql::Database& GetDBForTesting();
+ 
+  private:
+--- a/components/history/core/browser/history_service.cc
++++ b/components/history/core/browser/history_service.cc
+@@ -736,6 +736,16 @@
+                               history_backend_, url, title));
+ }
+ 
++void HistoryService::SetPageTitleForVisit(ContextID context_id, int nav_entry_id,
++                                           const GURL& url,
++                                           const std::u16string& title) {
++  DCHECK(backend_runner_);
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  ScheduleTask(PRIORITY_NORMAL,
++      base::BindOnce(&HistoryBackend::SetPageTitleForVisit, history_backend_,
++                     context_id, nav_entry_id, url, title));
++}
++
+ void HistoryService::SetPageTitle(const GURL& url,
+                                   const std::u16string& title) {
+   TRACE_EVENT0("browser", "HistoryService::SetPageTitle");
+--- a/components/history/core/browser/history_service.h
++++ b/components/history/core/browser/history_service.h
+@@ -219,6 +219,9 @@
+ 
+   // Sets the title for the given page. The page should be in history. If it
+   // is not, this operation is ignored.
++  void SetPageTitleForVisit(ContextID context_id, int nav_entry_id,
++                            const GURL& url, const std::u16string& title);
++
+   void SetPageTitle(const GURL& url, const std::u16string& title);
+ 
+   // Updates the history database with a page's ending time stamp information.
+--- a/components/history/core/browser/url_database.cc
++++ b/components/history/core/browser/url_database.cc
+@@ -297,13 +297,10 @@
+   DCHECK(!enumerator->initialized_);
+   static constexpr char kSql[] =
+       "SELECT" HISTORY_URL_ROW_FIELDS
+-      "FROM urls WHERE hidden = 0 AND "
+-      "(last_visit_time >= ? OR visit_count >= ? OR typed_count >= ?)"
++      "FROM urls WHERE hidden = 0 "
+       " ORDER BY typed_count DESC, last_visit_time DESC, visit_count DESC";
+   enumerator->statement_.Assign(GetDB().GetUniqueStatement(kSql));
+-  enumerator->statement_.BindTime(0, AutocompleteAgeThreshold());
+-  enumerator->statement_.BindInt(1, kLowQualityMatchVisitLimit);
+-  enumerator->statement_.BindInt(2, kLowQualityMatchTypedLimit);
++  // Until-explicit-delete history remains in the offline omnibox cache.
+   enumerator->initialized_ = enumerator->statement_.is_valid();
+   return enumerator->statement_.is_valid();
+ }
+@@ -814,11 +811,7 @@
+   if (row.hidden())
+     return false;
+ 
+-  const base::Time& real_threshold =
+-      threshold.is_null() ? AutocompleteAgeThreshold() : threshold;
+-  return (row.typed_count() >= kLowQualityMatchTypedLimit) ||
+-         (row.visit_count() >= kLowQualityMatchVisitLimit) ||
+-         (row.last_visit() >= real_threshold);
++  return true;  // Age may rank results, but cannot hide retained history.
+ }
+ 
+ }  // namespace history
+--- a/components/history/core/browser/visit_database.cc
++++ b/components/history/core/browser/visit_database.cc
+@@ -567,7 +567,9 @@
+ 
+ bool VisitDatabase::SetAllVisitsAsNotKnownToSync() {
+   sql::Statement statement(
+-      GetDB().GetUniqueStatement("UPDATE visits SET is_known_to_sync=0"));
++      GetDB().GetUniqueStatement(
++          "UPDATE visits SET is_known_to_sync=0 WHERE "
++          "COALESCE(originator_cache_guid,'') NOT GLOB 'surf:*'"));
+   return statement.Run();
+ }
+ 
+@@ -828,6 +830,7 @@
+       "SELECT" HISTORY_VISIT_ROW_FIELDS
+       "FROM visits "
+       "WHERE originator_cache_guid IS NOT NULL AND originator_cache_guid != '' "
++      "AND originator_cache_guid NOT GLOB 'surf:*' "
+       "AND (transition & ?) <> 0 "
+       "AND id <= ? "
+       "LIMIT ?"));
+--- a/components/history/core/browser/visit_tracker.cc
++++ b/components/history/core/browser/visit_tracker.cc
+@@ -27,6 +27,16 @@
+ // relatively small number by CleanupTransitionList so it shouldn't be a big
+ // deal. However, if this ends up being noticeable for performance, we may want
+ // to optimize lookup.
++VisitID VisitTracker::GetExactVisit(ContextID context_id, int nav_entry_id,
++                                   const GURL& url) {
++  auto found = contexts_.find(context_id);
++  if (found == contexts_.end()) return 0;
++  for (auto it = found->second.rbegin(); it != found->second.rend(); ++it) {
++    if (it->nav_entry_id == nav_entry_id && it->url == url) return it->visit_id;
++  }
++  return 0;
++}
++
+ VisitID VisitTracker::GetLastVisit(ContextID context_id,
+                                    int nav_entry_id,
+                                    const GURL& url) {
+--- a/components/history/core/browser/visit_tracker.h
++++ b/components/history/core/browser/visit_tracker.h
+@@ -44,6 +44,9 @@
+ 
+   // Returns the VisitID last supplied to AddVisit() matching the supplied
+   // parameters. Returns 0 if there is no matching visit.
++  // Title attribution requires exact navigation association, unlike referrers.
++  VisitID GetExactVisit(ContextID context_id, int nav_entry_id, const GURL& url);
++
+   VisitID GetLastVisit(ContextID context_id,
+                        int nav_entry_id,
+                        const GURL& url);

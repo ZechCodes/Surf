@@ -1,0 +1,3690 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index edebd29..a870ca3 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -789,6 +789,10 @@ static_library("ui") {
+     "../surf/account/surf_account_client.h",
+     "views/surf/surf_account_dialog.cc",
+     "views/surf/surf_account_dialog.h",
++    "../surf/sync/surf_sync_service.cc",
++    "../surf/sync/surf_sync_service.h",
++    "../surf/sync/surf_sync_service_factory.cc",
++    "../surf/sync/surf_sync_service_factory.h",
+     "tab_helpers.cc",
+     "tab_helpers.h",
+   ]
+@@ -837,6 +841,7 @@ static_library("ui") {
+   ]
+ 
+   deps = [
++    "//chrome/browser/surf/sync:core",
+     ":browser_element_identifiers",
+     ":browser_otr_state",
+     ":browser_ui_prefs",
+diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+index f594d3b..f37ec4f 100644
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -242,6 +242,7 @@
+ #include "chrome/browser/ssl/sct_reporting_service_factory.h"
+ #include "chrome/browser/ssl/stateful_ssl_host_state_delegate_factory.h"
+ #include "chrome/browser/storage_access_api/storage_access_api_service_factory.h"
++#include "chrome/browser/surf/sync/surf_sync_service_factory.h"
+ #include "chrome/browser/subresource_filter/subresource_filter_profile_context_factory.h"
+ #include "chrome/browser/subscription_eligibility/subscription_eligibility_service_factory.h"
+ #include "chrome/browser/supervised_user/child_accounts/child_account_service_factory.h"
+@@ -1099,6 +1100,9 @@ void ChromeBrowserMainExtraPartsProfiles::
+   HistoryClustersServiceFactory::EnsureFactoryBuilt();
+   HistoryEmbeddingsServiceFactory::GetInstance();
+   HistoryServiceFactory::GetInstance();
++#if !BUILDFLAG(IS_ANDROID)
++  surf::SurfSyncServiceFactory::GetInstance();
++#endif
+   HistoryUiFaviconRequestHandlerFactory::GetInstance();
+   HostContentSettingsMapFactory::GetInstance();
+   HttpsEngagementServiceFactory::GetInstance();
+diff --git a/surf/native/sync/client.cc b/surf/native/sync/client.cc
+new file mode 100644
+index 0000000..2609abf
+--- /dev/null
++++ b/surf/native/sync/client.cc
+@@ -0,0 +1,771 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "native/sync/client.h"
++
++#include <algorithm>
++#include <charconv>
++
++namespace surf::sync {
++namespace {
++
++constexpr char kCollection[] = "history.visit";
++constexpr size_t kMaxBody = 1048576;
++constexpr size_t kMaxBatch = 100;
++// Seal+push passes per round: covers an ack-queued replace and its follow-up.
++constexpr int kDrainPasses = 3;
++constexpr int64_t kMaxBackoffMs = 300000;
++
++const Json& Capabilities() {
++  static const Json caps = Json::Arr(
++      {"history.visit@1", "delete@1", "clear@1", "checkpoint@1",
++       "envelope.aes256gcm@1", "history.until-delete@1",
++       "history.offline-read@1"});
++  return caps;
++}
++
++// Decimal sequence/generation string: 0..INT64_MAX, no leading zeroes.
++int64_t Decimal(const std::string& s) {
++  if (s.empty() || s.size() > 19 || (s.size() > 1 && s[0] == '0'))
++    return -1;
++  int64_t v = -1;
++  auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), v);
++  return err == std::errc() && end == s.data() + s.size() ? v : -1;
++}
++int64_t Decimal(const Json& v) {
++  return v.is_string() ? Decimal(v.str()) : -1;
++}
++
++bool IsHex(char c) {
++  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
++}
++bool IsUuid4(const std::string& s) {
++  if (s.size() != 36)
++    return false;
++  for (size_t i = 0; i < s.size(); ++i) {
++    if (i == 8 || i == 13 || i == 18 || i == 23) {
++      if (s[i] != '-')
++        return false;
++    } else if (!IsHex(s[i])) {
++      return false;
++    }
++  }
++  return s[14] == '4' && (s[19] == '8' || s[19] == '9' || s[19] == 'a' ||
++                          s[19] == 'b');
++}
++bool IsEntity(const std::string& s) {
++  const auto colon = s.find(':');
++  return colon != std::string::npos && Decimal(s.substr(0, colon)) > 0 &&
++         IsUuid4(s.substr(colon + 1));
++}
++bool IsWebUrl(const std::string& s) {
++  return s.size() <= 8192 &&
++         (s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0);
++}
++bool IsTimestamp(const std::string& s) {
++  // YYYY-MM-DDTHH:MM:SS.mmmZ
++  static const char kShape[] = "dddd-dd-ddTdd:dd:dd.dddZ";
++  if (s.size() != sizeof(kShape) - 1)
++    return false;
++  for (size_t i = 0; i < s.size(); ++i) {
++    if (kShape[i] == 'd' ? (s[i] < '0' || s[i] > '9') : s[i] != kShape[i])
++      return false;
++  }
++  return true;
++}
++const std::string* Text(const Json& o, const char* key) {
++  if (!o.has(key) || !o.at(key).is_string())
++    return nullptr;
++  return &o.at(key).str();
++}
++std::string CodeOf(const Response& r) {
++  const auto* code = Text(r.body, "code");
++  return code ? *code : "http_" + std::to_string(r.status);
++}
++
++}  // namespace
++
++Json Report::ToJson() const {
++  Json::Array held_codes;
++  for (const auto& h : held)
++    held_codes.push_back(h);
++  Json out = Json::Obj({{"state", state},
++                        {"pending", pending},
++                        {"queued", queued},
++                        {"suspended", suspended},
++                        {"unconfirmed", unconfirmed},
++                        {"sealed", sealed},
++                        {"acknowledged", acknowledged},
++                        {"held", held_codes},
++                        {"events", events},
++                        {"applied", applied},
++                        {"deleted", deleted},
++                        {"cleared", cleared},
++                        {"cursor", cursor}});
++  if (!code.empty())
++    out["code"] = code;
++  if (retry_after_ms >= 0)
++    out["retry_after_ms"] = retry_after_ms;
++  return out;
++}
++
++// ---------------------------------------------------------------- helper --
++
++AccountStatus HelperAccount::Status() {
++  const Json r = call_(Json::Obj({{"action", "status"}}));
++  AccountStatus s;
++  if (const auto* state = Text(r, "status"))
++    s.state = *state;
++  s.ready = s.state == "ready";
++  if (r.has("authority_generation") && r.at("authority_generation").is_int())
++    s.authority_generation = r.at("authority_generation").integer();
++  if (r.has("binding") && r.at("binding").is_object()) {
++    const Json& b = r.at("binding");
++    const auto* account = Text(b, "account_id");
++    const auto* stream = Text(b, "stream_id");
++    const auto* device = Text(r, "device_id");
++    if (account && stream && device) {
++      s.enrolled = true;
++      s.account = *account;
++      s.stream = *stream;
++      s.device = *device;
++    }
++  }
++  if (!s.enrolled)
++    s.ready = false;
++  return s;
++}
++std::string HelperAccount::Seal(int64_t authority_generation,
++                                const Json& header,
++                                const Json& payload) {
++  const Json r = call_(Json::Obj({{"action", "seal_history"},
++                                  {"authority_generation",
++                                   authority_generation},
++                                  {"header", header},
++                                  {"payload", payload}}));
++  const auto* bytes = Text(r, "operation_bytes");
++  const auto* op = Text(r, "op_id");
++  if (!bytes || !op || *op != header.at("op_id").str() ||
++      !r.has("authority_generation") ||
++      r.at("authority_generation") != Json(authority_generation))
++    throw Error("stale_seal_reply");
++  return *bytes;
++}
++void HelperAccount::SealCommitted(const std::string& op,
++                                  const std::string& operation_bytes) {
++  call_(Json::Obj({{"action", "seal_committed"},
++                   {"op_id", op},
++                   {"operation_bytes", operation_bytes}}));
++}
++Json HelperAccount::Open(const std::string& operation_bytes) {
++  const Json r = call_(Json::Obj(
++      {{"action", "open_history"}, {"operation_bytes", operation_bytes}}));
++  if (!r.has("payload"))
++    throw Error("integrity_error");
++  return r.at("payload");
++}
++
++// ---------------------------------------------------------------- client --
++
++Report Client::Sync() {
++  try {
++    return Round();
++  } catch (const Error&) {
++    // Defensive: every expected malformed input has an explicit check. A
++    // throw that still escapes leaves durable state untouched.
++    Report report;
++    report.state = "stopped";
++    report.code = "client_error";
++    return report;
++  }
++}
++
++Report Client::Suspended(Report report,
++                         const std::string& state,
++                         const std::string& code) {
++  // No confirmed authority this round: stop new capture entering the sync
++  // outbox, keeping the binding, fence and queued bytes for a later ready.
++  if (!history_.Suspend()) {
++    report.state = "stopped";
++    report.code = "suspend_failed";
++    return report;
++  }
++  report.state = state;
++  report.code = code;
++  return report;
++}
++
++Report Client::Round() {
++  Report report;
++  AccountStatus status;
++  try {
++    status = account_.Status();
++  } catch (const Error& e) {
++    return Suspended(report, "suspended", e.what());
++  }
++  int64_t generation = 0;
++  if (!history_.Generation(&generation) || !history_.Cursor(&report.cursor))
++    return Suspended(report, "stopped", "history_unavailable");
++  if (!status.enrolled)
++    return Suspended(report, "not_enrolled", "");
++  Authority authority{status.account,
++                      status.stream,
++                      status.device,
++                      std::to_string(status.authority_generation),
++                      generation,
++                      status.ready};
++  // A disabled authority keeps the binding and pauses upload. A refused
++  // binding (another account, older fence) is never relabelled.
++  if (!history_.SetAuthority(authority))
++    return Suspended(report, "stopped", "authority_refused");
++  if (!status.ready) {
++    report.state = "disabled";
++    report.code = status.state;
++    return report;
++  }
++  if (!history_.Refence(authority)) {
++    report.state = "stopped";
++    report.code = "refence_failed";
++    return report;
++  }
++  Confirm(&report);
++  if (!SealPending(authority, &report))
++    return report;
++  if (!Handshake(authority, &report))
++    return report;
++  // An acknowledged create can queue a title replace (#7 Acknowledge):
++  // seal and push it in this round. Each pass rescans the outbox (SQLite
++  // can reuse an acknowledged row's rowid for the new replace) and skips ops
++  // already sent this round, so held rows are not resent. Anything left
++  // after kDrainPasses is reported.
++  std::set<std::string> sent;
++  for (int pass = 1;; ++pass) {
++    if (!Push(&report, &sent))
++      return report;
++    std::vector<Intent> more;
++    if (!history_.Pending(&more)) {
++      report.state = "stopped";
++      report.code = "history_unavailable";
++      return report;
++    }
++    if (more.empty() || pass == kDrainPasses)
++      break;
++    if (!SealPending(authority, &report))
++      return report;
++  }
++  if (!Pull(&authority, &report))
++    return report;
++  Backlog backlog;
++  if (!history_.Outstanding(&backlog)) {
++    report.state = "stopped";
++    report.code = "history_unavailable";
++    return report;
++  }
++  report.pending = backlog.pending;
++  report.queued = backlog.queued;
++  report.suspended = backlog.suspended;
++  report.unconfirmed = backlog.unconfirmed;
++  report.state = backlog.pending || backlog.queued || backlog.suspended ||
++                         backlog.unconfirmed
++                     ? "held"
++                     : "synced";
++  return report;
++}
++
++void Client::Confirm(Report* report) {
++  // Retry helper confirmations left over from earlier rounds or processes.
++  std::vector<Sealed> sealed;
++  if (!history_.Unconfirmed(&sealed)) {
++    report->held.push_back("seal_commit_unconfirmed");
++    return;
++  }
++  for (const auto& s : sealed) {
++    try {
++      account_.SealCommitted(s.op, s.wire);
++    } catch (const Error& e) {
++      // The #9 helper erases its journal entry on the first confirmation and
++      // answers a repeat with seal_commit_mismatch. These bytes are exactly
++      // what it returned for `op`, so that answer means the entry is already
++      // gone (confirmed before a crash that lost our record).
++      if (std::string(e.what()) != "seal_commit_mismatch") {
++        report->held.push_back("seal_commit_unconfirmed");
++        continue;
++      }
++    }
++    if (!history_.Confirmed(s.op))
++      report->held.push_back("seal_commit_unconfirmed");
++  }
++}
++
++bool Client::SealPending(const Authority& authority, Report* report) {
++  // Pending() pages 100 at a time; every iteration must seal or stop.
++  for (;;) {
++    std::vector<Intent> intents;
++    if (!history_.Pending(&intents)) {
++      report->state = "stopped";
++      report->code = "history_unavailable";
++      return false;
++    }
++    if (intents.empty())
++      return true;
++    for (const auto& i : intents) {
++      const bool data = i.kind == "create" || i.kind == "replace";
++      if (i.account != authority.account || i.stream != authority.stream ||
++          i.device != authority.device || i.fence != authority.fence ||
++          Decimal(i.generation) != authority.generation ||
++          (i.kind != "clear" && !IsEntity(i.entity)) ||
++          (!data && i.kind != "delete" && i.kind != "clear")) {
++        report->state = "stopped";
++        report->code = "intent_binding_mismatch";
++        return false;
++      }
++      Json header = Json::Obj(
++          {{"protocol", 1},
++           {"account_id", i.account},
++           {"stream_id", i.stream},
++           {"device_id", i.device},
++           {"op_id", i.op},
++           {"collection", kCollection},
++           {"generation", i.generation},
++           {"kind", i.kind},
++           {"entity_id", i.kind == "clear" ? Json() : Json(i.entity)},
++           {"schema", data ? Json(1) : Json()},
++           {"base_seq", i.kind == "create"    ? Json("0")
++                        : i.kind == "replace" ? Json(i.base_seq)
++                                              : Json()}});
++      // Durable before the helper sees the request: from here on the intent
++      // is never refenced, so its original identity stays recoverable.
++      if (!history_.BeginSeal(i)) {
++        report->state = "stopped";
++        report->code = "seal_journal_failed";
++        return false;
++      }
++      std::string bytes;
++      try {
++        bytes = account_.Seal(Decimal(authority.fence), header,
++                              data ? Parse(i.payload) : Json());
++      } catch (const Error& e) {
++        // Sealing is local and works offline; a refusal (locked keys,
++        // stale authority, full journal) keeps the intent queued.
++        report->state = "stopped";
++        report->code = e.what();
++        return false;
++      }
++      if (!history_.Seal(i, bytes)) {
++        // Do not confirm: the helper keeps its journal entry for retry.
++        report->state = "stopped";
++        report->code = "seal_commit_failed";
++        return false;
++      }
++      ++report->sealed;
++      try {
++        account_.SealCommitted(i.op, bytes);
++      } catch (const Error&) {
++        // The unconfirmed record keeps the bytes; Confirm retries next round.
++        report->held.push_back("seal_commit_unconfirmed");
++        continue;
++      }
++      if (!history_.Confirmed(i.op))
++        report->held.push_back("seal_commit_unconfirmed");
++    }
++  }
++}
++
++bool Client::Failed(const Response& r, Report* report) {
++  report->code = CodeOf(r);
++  if (r.status == 0) {
++    report->state = "offline";
++    report->code = "network_unavailable";
++  } else if (r.status == 429 || r.status == 503) {
++    report->state = "retry";
++    report->retry_after_ms = r.retry_after_ms;
++  } else {
++    // 401 reauthenticate, 403 revoked/denied, 409 conflict/capacity,
++    // 410 resync_required (checkpoint), 422 unsupported, 426 upgrade.
++    report->state = "stopped";
++  }
++  return false;
++}
++
++bool Client::Handshake(const Authority& authority, Report* report) {
++  const Json body = Json::Obj(
++      {{"protocol", 1},
++       {"device_id", authority.device},
++       {"read_schemas", Json::Obj({{kCollection, Json::Arr({1})}})},
++       {"write_schemas", Json::Obj({{kCollection, Json::Arr({1})}})},
++       {"capabilities", Capabilities()}});
++  const Response r = transport_.Post("/v1/handshake", Canonical(body));
++  if (r.status != 200)
++    return Failed(r, report);
++  const Json& h = r.body;
++  const auto* account = Text(h, "account_id");
++  const auto* stream = Text(h, "stream_id");
++  if (!account || !stream || *account != authority.account ||
++      *stream != authority.stream) {
++    report->state = "stopped";
++    report->code = "wrong_account";
++    return false;
++  }
++  // Selected policy: until explicit delete, offline-readable, no expiry.
++  bool caps = h.has("capabilities") && h.at("capabilities").is_array();
++  if (caps)
++    for (const auto& c : Capabilities().array())
++      caps = caps && std::find(h.at("capabilities").array().begin(),
++                               h.at("capabilities").array().end(),
++                               c) != h.at("capabilities").array().end();
++  const auto* mode = Text(h, "retention_mode");
++  if (!caps || !mode || *mode != "until_delete" || !h.has("offline_read") ||
++      h.at("offline_read") != Json(true) ||
++      (h.has("expires_at") && !h.at("expires_at").is_null())) {
++    report->state = "stopped";
++    report->code = "upgrade_required";
++    return false;
++  }
++  const int64_t floor = h.has("min_cursor") ? Decimal(h.at("min_cursor")) : -1;
++  if (floor < 0) {
++    report->state = "stopped";
++    report->code = "invalid_handshake";
++    return false;
++  }
++  if (report->cursor < floor) {
++    // Checkpoint staging is not implemented here; keep replica and outbox.
++    report->state = "stopped";
++    report->code = "resync_required";
++    return false;
++  }
++  return true;
++}
++
++bool Client::Push(Report* report, std::set<std::string>* sent) {
++  // Page forward through the outbox by order. Rejected rows and accepted
++  // clears stay queued behind `after`, so they never starve later operations;
++  // rows already sent this round are skipped.
++  int64_t after = 0;
++  for (;;) {
++    std::vector<Intent> ready;
++    if (!history_.Uploadable(after, &ready)) {
++      report->state = "stopped";
++      report->code = "history_unavailable";
++      return false;
++    }
++    if (ready.empty())
++      return true;
++    std::vector<const Intent*> batch;
++    size_t size = 32;
++    int64_t last = after;
++    for (const auto& i : ready) {
++      if (sent->count(i.op)) {
++        last = i.order;
++        continue;
++      }
++      if (i.kind == "clear" && !batch.empty())
++        break;  // Clear travels alone.
++      if (batch.size() == kMaxBatch || size + i.wire.size() + 1 > kMaxBody)
++        break;
++      batch.push_back(&i);
++      size += i.wire.size() + 1;
++      last = i.order;
++      if (i.kind == "clear")
++        break;
++    }
++    if (last <= after) {  // No progress: the port broke its ordering.
++      report->state = "stopped";
++      report->code = "history_unavailable";
++      return false;
++    }
++    after = last;
++    if (batch.empty())
++      continue;
++    for (const auto* i : batch)
++      sent->insert(i->op);
++    // Exact stored bytes, never re-serialized.
++    std::string body = "{\"operations\":[";
++    for (size_t k = 0; k < batch.size(); ++k) {
++      if (k)
++        body.push_back(',');
++      body += batch[k]->wire;
++    }
++    body += "],\"protocol\":1}";
++    const Response r = transport_.Post("/v1/push", body);
++    if (r.status != 200)
++      return Failed(r, report);
++    if (!r.body.has("results") || !r.body.at("results").is_array() ||
++        r.body.at("results").array().size() != batch.size()) {
++      report->state = "stopped";
++      report->code = "invalid_push_response";
++      return false;
++    }
++    std::vector<Receipt> receipts;
++    for (size_t k = 0; k < batch.size(); ++k) {
++      const Json& result = r.body.at("results").array()[k];
++      const auto* op = Text(result, "op_id");
++      const auto* status = Text(result, "status");
++      if (!op || *op != batch[k]->op || !status) {
++        report->state = "stopped";
++        report->code = "invalid_push_response";
++        return false;
++      }
++      if (*status == "rejected") {
++        // Exact bytes stay queued (capacity, conflict, unsupported...).
++        const auto* code = Text(result, "code");
++        report->held.push_back(code ? *code : "rejected");
++        continue;
++      }
++      const int64_t seq = result.has("seq") ? Decimal(result.at("seq")) : -1;
++      if ((*status != "accepted" && *status != "duplicate" &&
++           *status != "already_deleted") ||
++          seq < 0) {
++        report->state = "stopped";
++        report->code = "invalid_push_response";
++        return false;
++      }
++      // A clear is resolved only by the authoritative pulled control, which
++      // carries the new generation (LearnClear).
++      if (batch[k]->kind == "clear")
++        continue;
++      receipts.push_back({*op, *status, seq});
++    }
++    if (!receipts.empty() && !history_.Acknowledge(receipts)) {
++      report->state = "stopped";
++      report->code = "acknowledge_failed";
++      return false;
++    }
++    report->acknowledged += static_cast<int>(receipts.size());
++  }
++}
++
++bool Client::Pull(Authority* authority, Report* report) {
++  int64_t cursor = report->cursor;
++  std::string token;
++  for (;;) {
++    Json request = Json::Obj({{"limit", options_.pull_limit}});
++    if (token.empty())
++      request["cursor"] = Json::Obj(
++          {{"stream_id", authority->stream}, {"seq", std::to_string(cursor)}});
++    else
++      request["page_token"] = token;
++    const Response r = transport_.Post("/v1/pull", Canonical(request));
++    if (r.status != 200)
++      return Failed(r, report);
++    const Json& page = r.body;
++    if (!page.has("cursor") || !page.at("cursor").is_object() ||
++        !page.has("events") || !page.at("events").is_array() ||
++        !page.has("has_more") || !page.at("has_more").is_bool()) {
++      report->state = "stopped";
++      report->code = "invalid_pull_response";
++      return false;
++    }
++    const Json& page_cursor = page.at("cursor");
++    const auto* stream = Text(page_cursor, "stream_id");
++    const int64_t next =
++        page_cursor.has("seq") ? Decimal(page_cursor.at("seq")) : -1;
++    const bool more = page.at("has_more").boolean();
++    const auto* continuation = more ? Text(page, "page_token") : nullptr;
++    // A continuation must advance and be usable before this page commits.
++    if (!stream || *stream != authority->stream || next < 0 || next < cursor ||
++        (more && (!continuation || continuation->empty() || next <= cursor))) {
++      report->state = "stopped";
++      report->code = "invalid_pull_response";
++      return false;
++    }
++    std::vector<Change> changes;
++    Authority applying = *authority;
++    int64_t last = -1;
++    for (const auto& event : page.at("events").array()) {
++      const int64_t seq = event.has("seq") ? Decimal(event.at("seq")) : -1;
++      if (seq <= last || seq > next) {
++        report->state = "stopped";
++        report->code = "invalid_pull_response";
++        return false;
++      }
++      last = seq;
++      if (seq <= cursor)
++        continue;  // Replayed page: already durably applied.
++      ++report->events;
++      if (!event.has("operation")) {
++        const auto* kind = Text(event, "kind");
++        if (kind && *kind == "redacted")
++          continue;  // Later delete/clear/checkpoint supplies the absence.
++        report->state = "stopped";
++        report->code = "unsupported_control";
++        return false;
++      }
++      const Json& op = event.at("operation");
++      const auto* collection = Text(op, "collection");
++      const auto* kind = Text(op, "kind");
++      const auto* account = Text(op, "account_id");
++      const auto* op_stream = Text(op, "stream_id");
++      if (!collection || *collection != kCollection) {
++        // Opaque-cache storage for future types is not implemented: stop
++        // rather than acknowledging past it.
++        report->state = "stopped";
++        report->code = "unsupported_type";
++        return false;
++      }
++      if (!kind || !account || !op_stream || *account != authority->account ||
++          *op_stream != authority->stream) {
++        report->state = "stopped";
++        report->code = "integrity_error";
++        return false;
++      }
++      Change change;
++      if (*kind == "create" || *kind == "replace") {
++        if (!event.has("expires_at") || !event.at("expires_at").is_null()) {
++          report->state = "stopped";
++          report->code = "policy_conflict";
++          return false;
++        }
++        Json payload;
++        try {
++          payload = account_.Open(Canonical(op));
++        } catch (const Error& e) {
++          report->state = "stopped";
++          report->code = e.what();
++          return false;
++        }
++        const auto* entity = Text(op, "entity_id");
++        const auto* device = Text(op, "device_id");
++        std::optional<Record> record;
++        if (entity && device && payload.is_object())
++          record = history_.Decode(*entity, *device, seq, Canonical(payload));
++        if (!record) {
++          report->state = "stopped";
++          report->code = "integrity_error";
++          return false;
++        }
++        change.kind = Change::Kind::kVisit;
++        change.record = std::move(*record);
++        ++report->applied;
++      } else if (*kind == "delete") {
++        const auto* entity = Text(op, "entity_id");
++        if (!entity || !IsEntity(*entity)) {
++          report->state = "stopped";
++          report->code = "integrity_error";
++          return false;
++        }
++        // Deletes are signed too; verify before honoring the barrier.
++        try {
++          account_.Open(Canonical(op));
++        } catch (const Error& e) {
++          report->state = "stopped";
++          report->code = e.what();
++          return false;
++        }
++        change.kind = Change::Kind::kDelete;
++        change.entity = *entity;
++        ++report->deleted;
++      } else if (*kind == "clear") {
++        const int64_t from =
++            event.has("old_generation") ? Decimal(event.at("old_generation"))
++                                        : -1;
++        const int64_t to =
++            event.has("new_generation") ? Decimal(event.at("new_generation"))
++                                        : -1;
++        try {
++          account_.Open(Canonical(op));
++        } catch (const Error& e) {
++          report->state = "stopped";
++          report->code = e.what();
++          return false;
++        }
++        if (from != applying.generation || to <= from) {
++          report->state = "stopped";
++          report->code = "generation_conflict";
++          return false;
++        }
++        change.kind = Change::Kind::kClear;
++        change.generation = to;
++        applying.generation = to;
++        ++report->cleared;
++      } else {
++        report->state = "stopped";
++        report->code = "unsupported_control";
++        return false;
++      }
++      changes.push_back(std::move(change));
++    }
++    if (next != cursor || !changes.empty()) {
++      if (!history_.ApplyPage(*authority, changes, cursor, next)) {
++        report->state = "stopped";
++        report->code = "apply_failed";
++        return false;
++      }
++      *authority = applying;
++      cursor = next;
++      report->cursor = cursor;
++    }
++    if (!more)
++      break;
++    token = *continuation;
++  }
++  // Acknowledge only what is durably applied; this also renews the lease.
++  const Json ack = Json::Obj({{"cursor", Json::Obj({{"stream_id",
++                                                     authority->stream},
++                                                    {"seq", std::to_string(
++                                                                cursor)}})}});
++  const Response r = transport_.Post("/v1/ack", Canonical(ack));
++  if (r.status != 200)
++    return Failed(r, report);
++  return true;
++}
++
++int64_t BackoffMs(int attempt, double unit, int64_t retry_after_ms) {
++  int64_t ceiling = 1000;
++  for (int k = 0; k < attempt && ceiling < kMaxBackoffMs; ++k)
++    ceiling *= 2;
++  ceiling = std::min(ceiling, kMaxBackoffMs);
++  unit = std::clamp(unit, 0.0, 1.0);
++  const auto jittered = static_cast<int64_t>(unit * double(ceiling));
++  return std::max(jittered, retry_after_ms);
++}
++
++std::optional<Record> DecodeVisit(const std::string& entity,
++                                  const std::string& device,
++                                  int64_t revision,
++                                  const std::string& plaintext) {
++  if (plaintext.size() > 65536 || revision <= 0 || device.empty() ||
++      !IsEntity(entity))
++    return std::nullopt;
++  Json v;
++  try {
++    v = Parse(plaintext);
++  } catch (const Error&) {
++    return std::nullopt;
++  }
++  if (!v.is_object())
++    return std::nullopt;
++  const auto* id = Text(v, "visit_id");
++  const auto* navigation = Text(v, "navigation_id");
++  const auto* url = Text(v, "url");
++  const auto* title = Text(v, "title");
++  const auto* time = Text(v, "visited_at");
++  const auto* transition = Text(v, "transition");
++  if (!id || !navigation || !url || !title || !time || !transition ||
++      !v.has("redirect_chain") || !v.at("redirect_chain").is_array())
++    return std::nullopt;
++  const auto& chain = v.at("redirect_chain").array();
++  if (*id != entity || !IsUuid4(*navigation) || !IsWebUrl(*url) ||
++      title->size() > 4096 || !IsTimestamp(*time) || chain.empty() ||
++      chain.size() > 20 ||
++      (*transition != "link" && *transition != "typed" &&
++       *transition != "reload" && *transition != "history" &&
++       *transition != "other"))
++    return std::nullopt;
++  for (const auto& hop : chain)
++    if (!hop.is_string() || !IsWebUrl(hop.str()))
++      return std::nullopt;
++  if (chain.back().str() != *url)
++    return std::nullopt;
++  Record r;
++  r.entity = entity;
++  r.navigation = *navigation;
++  r.url = *url;
++  r.title = *title;
++  r.time = *time;
++  r.transition = *transition;
++  r.redirects = Canonical(v.at("redirect_chain"));
++  r.payload = plaintext;
++  r.device = device;
++  r.revision = revision;
++  return r;
++}
++
++}  // namespace surf::sync
+diff --git a/surf/native/sync/client.h b/surf/native/sync/client.h
+new file mode 100644
+index 0000000..42efd6e
+--- /dev/null
++++ b/surf/native/sync/client.h
+@@ -0,0 +1,232 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++// Desktop history push/pull client (task #37 under #10).
++//
++// Portable C++20: no browser, OS, network-library or key-store dependency.
++// The client owns only orchestration and protocol checks. Three ports carry
++// everything else:
++//   History   - the #7 history Store, run on the history DB sequence.
++//   Account   - the #9 account helper (seal/open; keys never leave it).
++//   Transport - authorized JSON POSTs to the sync backend (protocol v1).
++// Linux and macOS share this code; only the port realizations differ.
++#ifndef SURF_NATIVE_SYNC_CLIENT_H_
++#define SURF_NATIVE_SYNC_CLIENT_H_
++
++#include <cstdint>
++#include <functional>
++#include <optional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "native/sync/json.h"
++
++namespace surf::sync {
++
++// Mirrors surf::history::Authority. `fence` is the decimal account-helper
++// authority generation; `generation` is the history collection generation.
++struct Authority {
++  std::string account, stream, device, fence;
++  int64_t generation = 1;
++  bool enabled = false;
++};
++// Mirrors surf::history::Intent (one durable outbox entry).
++struct Intent {
++  std::string op, kind, entity, generation, payload, base_seq;
++  std::string account, stream, device, fence, wire;
++  int64_t order = 0;  // Durable outbox order; Uploadable pages past it.
++};
++// Bytes the Store committed whose helper `seal_committed` is unconfirmed.
++struct Sealed {
++  std::string op, wire;
++};
++// Work still outstanding after a round (round state `held` when nonzero).
++struct Backlog {
++  int pending = 0;      // Unsealed intents eligible at the current fence.
++  int queued = 0;       // Sealed bytes of this binding not yet acknowledged.
++  int suspended = 0;    // Seal attempted under an older fence: kept as is.
++  int unconfirmed = 0;  // Committed seals the helper has not confirmed.
++};
++// Mirrors surf::history::Record (one verified, decoded visit).
++struct Record {
++  std::string entity, navigation, url, title, time, transition, redirects;
++  std::string payload;
++  std::string device;
++  int64_t revision = 0;
++};
++struct Receipt {
++  std::string op, status;
++  int64_t seq = 0;
++};
++// One verified remote event, ready to apply.
++struct Change {
++  enum class Kind { kVisit, kDelete, kClear } kind = Kind::kVisit;
++  Record record;           // kVisit
++  std::string entity;      // kDelete
++  int64_t generation = 0;  // kClear: the authoritative new generation
++};
++
++class History {
++ public:
++  virtual ~History() = default;
++  virtual bool Generation(int64_t* generation) = 0;
++  virtual bool Cursor(int64_t* cursor) = 0;
++  virtual bool SetAuthority(const Authority& authority) = 0;
++  // Durably stops new capture entering the sync outbox (enabled=0) while
++  // keeping the binding, fence, generation and every queued byte. Only a
++  // later SetAuthority from a fresh ready status re-enables it.
++  virtual bool Suspend() = 0;
++  // Moves PROVABLY UNATTEMPTED intents (no BeginSeal record) of the SAME
++  // account/stream/device/history generation to the current fence. Intents
++  // whose seal was attempted keep their original fence (suspended), and
++  // other bindings and sealed bytes are never touched.
++  virtual bool Refence(const Authority& authority) = 0;
++  virtual bool Pending(std::vector<Intent>* intents) = 0;
++  // Durably records that the helper is about to be asked to seal `intent`
++  // at its fence. Must commit before the helper call.
++  virtual bool BeginSeal(const Intent& intent) = 0;
++  // Durable commit of the helper's exact bytes for an unchanged intent, plus
++  // an unconfirmed record of those bytes, in ONE transaction.
++  virtual bool Seal(const Intent& intent, const std::string& wire) = 0;
++  // Seals committed but not yet confirmed to the helper; Confirmed drops one.
++  // These records outlive the outbox row, so an ack never loses the bytes.
++  virtual bool Unconfirmed(std::vector<Sealed>* sealed) = 0;
++  virtual bool Confirmed(const std::string& op) = 0;
++  // Ready intents of the current binding with order > `after`, in order.
++  virtual bool Uploadable(int64_t after, std::vector<Intent>* intents) = 0;
++  virtual bool Outstanding(Backlog* backlog) = 0;
++  // All receipts of one push response in ONE durable transaction.
++  virtual bool Acknowledge(const std::vector<Receipt>& receipts) = 0;
++  // Changes plus cursor CAS (expected -> next) in ONE durable transaction.
++  // False rolls the whole page back.
++  virtual bool ApplyPage(const Authority& authority,
++                         const std::vector<Change>& changes,
++                         int64_t expected,
++                         int64_t next) = 0;
++  // Validates a verified history.visit@1 plaintext. Production may route this
++  // to #7's DecodeVerifiedRecord; DecodeVisit below is the portable default.
++  virtual std::optional<Record> Decode(const std::string& entity,
++                                       const std::string& device,
++                                       int64_t revision,
++                                       const std::string& plaintext) = 0;
++};
++
++struct AccountStatus {
++  bool enrolled = false;  // A binding exists.
++  bool ready = false;     // Consent, authentication, keys and recovery ready.
++  std::string state;      // Helper status string, for display only.
++  std::string account, stream, device;
++  int64_t authority_generation = 0;
++};
++
++// Throws Error(code) with the helper's fixed error code on refusal.
++class Account {
++ public:
++  virtual ~Account() = default;
++  virtual AccountStatus Status() = 0;
++  virtual std::string Seal(int64_t authority_generation,
++                           const Json& header,
++                           const Json& payload) = 0;
++  virtual void SealCommitted(const std::string& op,
++                             const std::string& operation_bytes) = 0;
++  // Verifies signer, header and AEAD; returns the payload (null: control).
++  virtual Json Open(const std::string& operation_bytes) = 0;
++};
++
++// Realizes Account with the #9 helper's JSON request/reply actions. `call`
++// sends one request (e.g. surf::RequestAccountAction from the history DB
++// sequence) and returns the reply's `result`, throwing Error(code) on an
++// `error` reply.
++class HelperAccount final : public Account {
++ public:
++  using Call = std::function<Json(const Json& request)>;
++  explicit HelperAccount(Call call) : call_(std::move(call)) {}
++  AccountStatus Status() override;
++  std::string Seal(int64_t authority_generation,
++                   const Json& header,
++                   const Json& payload) override;
++  void SealCommitted(const std::string& op,
++                     const std::string& operation_bytes) override;
++  Json Open(const std::string& operation_bytes) override;
++
++ private:
++  Call call_;
++};
++
++struct Response {
++  int status = 0;  // 0: network unavailable (no HTTP response).
++  Json body;
++  int64_t retry_after_ms = -1;
++};
++// Authorized POST of an exact JSON body. The realization owns credentials;
++// the client never sees a token.
++class Transport {
++ public:
++  virtual ~Transport() = default;
++  virtual Response Post(const std::string& path, const std::string& body) = 0;
++};
++
++struct Report {
++  // synced | held | offline | retry | suspended | disabled | not_enrolled |
++  // stopped. `held`: the round completed but pending/queued/suspended/
++  // unconfirmed work remains; not converged, retry later.
++  std::string state;
++  std::string code;  // Stable stop/retry code, never content.
++  int sealed = 0;
++  int acknowledged = 0;
++  std::vector<std::string> held;  // Per-operation rejection codes kept queued.
++  int events = 0;                 // Events scanned past the durable cursor.
++  int applied = 0, deleted = 0, cleared = 0;
++  int64_t cursor = 0;
++  int64_t retry_after_ms = -1;
++  int pending = 0, queued = 0, suspended = 0, unconfirmed = 0;
++  Json ToJson() const;
++};
++
++class Client {
++ public:
++  struct Options {
++    int pull_limit = 100;
++  };
++  Client(History& history, Account& account, Transport& transport)
++      : Client(history, account, transport, Options()) {}
++  Client(History& history,
++         Account& account,
++         Transport& transport,
++         Options options)
++      : history_(history),
++        account_(account),
++        transport_(transport),
++        options_(options) {}
++  // One round: bind authority, seal queued intents (works offline), then
++  // handshake, push, pull/apply and acknowledge when the backend is reachable.
++  Report Sync();
++
++ private:
++  Report Round();
++  Report Suspended(Report report, const std::string& state,
++                   const std::string& code);
++  void Confirm(Report* report);
++  bool SealPending(const Authority& authority, Report* report);
++  bool Handshake(const Authority& authority, Report* report);
++  bool Push(Report* report, std::set<std::string>* sent);
++  bool Pull(Authority* authority, Report* report);
++  bool Failed(const Response& response, Report* report);
++  History& history_;
++  Account& account_;
++  Transport& transport_;
++  Options options_;
++};
++
++// Exponential backoff with full jitter, capped at five minutes (protocol §4).
++// `unit` is a uniform random sample in [0,1); Retry-After wins when longer.
++int64_t BackoffMs(int attempt, double unit, int64_t retry_after_ms);
++
++// Portable history.visit@1 validation for verified plaintext.
++std::optional<Record> DecodeVisit(const std::string& entity,
++                                  const std::string& device,
++                                  int64_t revision,
++                                  const std::string& plaintext);
++
++}  // namespace surf::sync
++
++#endif  // SURF_NATIVE_SYNC_CLIENT_H_
+diff --git a/surf/native/sync/helper_ports.cc b/surf/native/sync/helper_ports.cc
+new file mode 100644
+index 0000000..7af8f13
+--- /dev/null
++++ b/surf/native/sync/helper_ports.cc
+@@ -0,0 +1,178 @@
++#include "native/sync/helper_ports.h"
++
++#include <utility>
++#include <vector>
++
++namespace surf::sync {
++
++HelperPorts::HelperPorts(HelperAccount::Call call)
++    : call_(call), account_(std::move(call)) {}
++
++AccountStatus HelperPorts::Status() {
++  bound_ = false;
++  AccountStatus status = account_.Status();
++  generation_ = status.authority_generation;
++  bound_ = status.enrolled && status.ready;
++  return status;
++}
++
++std::string HelperPorts::Seal(int64_t authority_generation,
++                              const Json& header,
++                              const Json& payload) {
++  return account_.Seal(authority_generation, header, payload);
++}
++
++void HelperPorts::SealCommitted(const std::string& op,
++                                const std::string& operation_bytes) {
++  account_.SealCommitted(op, operation_bytes);
++}
++
++Json HelperPorts::Open(const std::string& operation_bytes) {
++  return account_.Open(operation_bytes);
++}
++
++// op_id of one stored operation (already canonical-checked by Post).
++static std::string OpId(const std::string& op) {
++  try {
++    const Json parsed = Parse(op);
++    if (parsed.is_object() && parsed.has("op_id") &&
++        parsed.at("op_id").is_string())
++      return parsed.at("op_id").str();
++  } catch (const Error&) {
++  }
++  return std::string();
++}
++
++Response HelperFailure(const std::string& code) {
++  Response r;
++  r.body = Json::Obj({{"code", code}});
++  if (code == "network_unavailable")
++    r.status = 0;
++  else if (code == "rate_limited")
++    r.status = 429;
++  else if (code == "service_unavailable")
++    r.status = 503;
++  else if (code == "reauthentication_required")
++    r.status = 401;
++  else if (code == "account_access_denied")
++    r.status = 403;
++  else if (code == "authority_conflict")
++    r.status = 409;
++  else if (code == "proof_expired") {
++    r.status = 410;
++    r.body = Json::Obj({{"code", "resync_required"}});
++  } else if (code == "unsupported_request")
++    r.status = 422;
++  else if (code == "upgrade_required")
++    r.status = 426;
++  else
++    r.status = 412;
++  if (r.status == 0)
++    r.body = Json();
++  return r;
++}
++
++Response HelperPorts::Request(Json request) {
++  // No round-bound authority: refuse locally, never reach the helper.
++  if (!bound_)
++    return HelperFailure("authority_unbound");
++  request["authority_generation"] = generation_;
++  try {
++    Response r;
++    r.status = 200;
++    r.body = call_(request);
++    return r;
++  } catch (const Error& e) {
++    return HelperFailure(e.what());
++  }
++}
++
++size_t HelperPorts::PushRequestSize(const std::vector<std::string>& ops,
++                                    size_t begin,
++                                    size_t end) const {
++  Json::Array chunk(ops.begin() + begin, ops.begin() + end);
++  return Canonical(Json::Obj({{"action", "sync_push"},
++                              {"authority_generation", generation_},
++                              {"operations", Json(std::move(chunk))}}))
++      .size();
++}
++
++Response HelperPorts::Push(const std::vector<std::string>& ops) {
++  // Each operation travels as a JSON string inside the helper request, which
++  // adds escaping and framing to the client's 1 MiB body budget. Split the
++  // batch at operation boundaries so every request fits the helper IPC cap.
++  // Results are concatenated in order; the first failed chunk is returned
++  // as is (a malformed one as invalid_push_response, 412), so Client
++  // acknowledges nothing from this batch and re-sends the
++  // same exact bytes next round (earlier chunks then come back "duplicate"
++  // with their original seq).
++  Json::Array results;
++  size_t begin = 0;
++  while (begin < ops.size()) {
++    size_t end = begin + 1;
++    while (end < ops.size() &&
++           PushRequestSize(ops, begin, end + 1) <= kMaxHelperRequest)
++      ++end;
++    if (PushRequestSize(ops, begin, end) > kMaxHelperRequest)
++      return HelperFailure("request_too_large");
++    Json::Array chunk(ops.begin() + begin, ops.begin() + end);
++    Response r = Request(Json::Obj({{"action", "sync_push"},
++                                    {"operations", Json(std::move(chunk))}}));
++    if (r.status != 200)
++      return r;
++    // A malformed chunk fails the whole batch explicitly, before any receipt
++    // from this or an earlier chunk reaches the client: the merged response
++    // must never depend on Client's whole-batch checks to catch it.
++    if (!r.body.is_object() || !r.body.has("results") ||
++        !r.body.at("results").is_array() ||
++        r.body.at("results").array().size() != end - begin)
++      return HelperFailure("invalid_push_response");
++    const auto& chunk_results = r.body.at("results").array();
++    for (size_t k = 0; k < chunk_results.size(); ++k) {
++      const Json& result = chunk_results[k];
++      if (!result.is_object() || !result.has("op_id") ||
++          !result.at("op_id").is_string() ||
++          result.at("op_id").str().empty() ||
++          result.at("op_id").str() != OpId(ops[begin + k]))
++        return HelperFailure("invalid_push_response");
++      results.push_back(result);
++    }
++    ++chunks_;
++    begin = end;
++  }
++  Response out;
++  out.status = 200;
++  out.body = Json::Obj({{"results", Json(std::move(results))}});
++  return out;
++}
++
++Response HelperPorts::Post(const std::string& path, const std::string& body) {
++  Json parsed;
++  try {
++    parsed = Parse(body);
++  } catch (const Error&) {
++    return HelperFailure("invalid_request");
++  }
++  if (path == "/v1/handshake")
++    // The helper sends its own fixed handshake body; Client's is identical.
++    return Request(Json::Obj({{"action", "sync_handshake"}}));
++  if (path == "/v1/push") {
++    // Exact stored bytes: a canonical body means every operation is the
++    // canonical text the helper sealed, so nothing is re-serialized.
++    if (Canonical(parsed) != body || !parsed.is_object() ||
++        !parsed.has("operations") || !parsed.at("operations").is_array())
++      return HelperFailure("invalid_request");
++    std::vector<std::string> ops;
++    for (const auto& op : parsed.at("operations").array())
++      ops.push_back(Canonical(op));
++    return Push(ops);
++  }
++  if (path == "/v1/pull")
++    return Request(Json::Obj({{"action", "sync_pull"}, {"request", parsed}}));
++  if (path == "/v1/ack" && parsed.is_object() && parsed.has("cursor"))
++    return Request(
++        Json::Obj({{"action", "sync_ack"}, {"cursor", parsed.at("cursor")}}));
++  return HelperFailure("invalid_route");
++}
++
++}  // namespace surf::sync
+diff --git a/surf/native/sync/helper_ports.h b/surf/native/sync/helper_ports.h
+new file mode 100644
+index 0000000..f14bd69
+--- /dev/null
++++ b/surf/native/sync/helper_ports.h
+@@ -0,0 +1,69 @@
++#ifndef SURF_NATIVE_SYNC_HELPER_PORTS_H_
++#define SURF_NATIVE_SYNC_HELPER_PORTS_H_
++
++#include <cstdint>
++#include <cstddef>
++#include <string>
++#include <vector>
++
++#include "native/sync/client.h"
++
++namespace surf::sync {
++
++// Realizes both Account and Transport with the #9 helper. Backend requests
++// use the helper's four fixed actions (sync_handshake, sync_push, sync_pull,
++// sync_ack); the endpoint and bearer token never leave the helper. Each
++// request carries the authority generation from this round's Status(), so a
++// helper that fenced or paused since then refuses before any network I/O.
++//
++// Helper error codes map back to the HTTP outcomes Client expects:
++// network_unavailable -> 0 (offline), rate_limited -> 429 and
++// service_unavailable -> 503 (retry), reauthentication_required -> 401,
++// account_access_denied -> 403, authority_conflict -> 409, proof_expired ->
++// 410 (resync_required), unsupported_request -> 422, upgrade_required -> 426.
++// Any other refusal (stale_authority, sync_unavailable, not_enrolled, ...)
++// stops the round with that code and status 412. Retry-After is not carried
++// by the helper; Client falls back to BackoffMs. A push whose helper request
++// would exceed the 1 MiB IPC cap is split into several sync_push requests.
++class HelperPorts final : public Account, public Transport {
++ public:
++  explicit HelperPorts(HelperAccount::Call call);
++
++  AccountStatus Status() override;
++  std::string Seal(int64_t authority_generation,
++                   const Json& header,
++                   const Json& payload) override;
++  void SealCommitted(const std::string& op,
++                     const std::string& operation_bytes) override;
++  Json Open(const std::string& operation_bytes) override;
++
++  Response Post(const std::string& path, const std::string& body) override;
++
++  // The helper IPC request cap (native/auth main.cc and the browser's
++  // SurfAccountClient both refuse more than 1 MiB), less headroom for
++  // encoder differences such as JSONWriter's escaping.
++  static constexpr size_t kHelperIpcCap = 1048576;
++  static constexpr size_t kMaxHelperRequest = kHelperIpcCap - 4096;
++  // Helper sync_push requests sent so far (for tests and diagnostics).
++  int push_requests() const { return chunks_; }
++
++ private:
++  Response Request(Json request);
++  Response Push(const std::vector<std::string>& ops);
++  size_t PushRequestSize(const std::vector<std::string>& ops,
++                         size_t begin,
++                         size_t end) const;
++
++  HelperAccount::Call call_;
++  HelperAccount account_;
++  bool bound_ = false;
++  int64_t generation_ = 0;
++  int chunks_ = 0;
++};
++
++// Maps one helper error code to the Response Client expects (see above).
++Response HelperFailure(const std::string& code);
++
++}  // namespace surf::sync
++
++#endif  // SURF_NATIVE_SYNC_HELPER_PORTS_H_
+diff --git a/surf/native/sync/json.cc b/surf/native/sync/json.cc
+new file mode 100644
+index 0000000..069d467
+--- /dev/null
++++ b/surf/native/sync/json.cc
+@@ -0,0 +1,430 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "native/sync/json.h"
++
++#include <charconv>
++#include <cmath>
++#include <cstdlib>
++
++namespace surf::sync {
++namespace {
++
++constexpr int kMaxDepth = 32;
++constexpr int64_t kMaxSafe = 9007199254740991LL;
++
++class Parser {
++ public:
++  explicit Parser(const std::string& text) : s_(text) {}
++  Json Document() {
++    Json value = Value(0);
++    Space();
++    if (i_ != s_.size())
++      throw Error("invalid_json");
++    return value;
++  }
++
++ private:
++  const std::string& s_;
++  size_t i_ = 0;
++
++  void Space() {
++    while (i_ < s_.size() &&
++           (s_[i_] == ' ' || s_[i_] == '\t' || s_[i_] == '\n' ||
++            s_[i_] == '\r'))
++      ++i_;
++  }
++  char Peek() {
++    Space();
++    if (i_ >= s_.size())
++      throw Error("invalid_json");
++    return s_[i_];
++  }
++  void Expect(const char* word) {
++    for (const char* p = word; *p; ++p, ++i_)
++      if (i_ >= s_.size() || s_[i_] != *p)
++        throw Error("invalid_json");
++  }
++  Json Value(int depth) {
++    if (depth > kMaxDepth)
++      throw Error("invalid_json");
++    switch (Peek()) {
++      case '{':
++        return ObjectValue(depth);
++      case '[':
++        return ArrayValue(depth);
++      case '"':
++        return String();
++      case 't':
++        Expect("true");
++        return true;
++      case 'f':
++        Expect("false");
++        return false;
++      case 'n':
++        Expect("null");
++        return nullptr;
++      default:
++        return Number();
++    }
++  }
++  Json ObjectValue(int depth) {
++    ++i_;
++    Json::Object out;
++    if (Peek() == '}') {
++      ++i_;
++      return out;
++    }
++    for (;;) {
++      if (Peek() != '"')
++        throw Error("invalid_json");
++      std::string key = String();
++      if (Peek() != ':')
++        throw Error("invalid_json");
++      ++i_;
++      if (!out.emplace(std::move(key), Value(depth + 1)).second)
++        throw Error("duplicate_key");
++      const char c = Peek();
++      ++i_;
++      if (c == '}')
++        return out;
++      if (c != ',')
++        throw Error("invalid_json");
++    }
++  }
++  Json ArrayValue(int depth) {
++    ++i_;
++    Json::Array out;
++    if (Peek() == ']') {
++      ++i_;
++      return out;
++    }
++    for (;;) {
++      out.push_back(Value(depth + 1));
++      const char c = Peek();
++      ++i_;
++      if (c == ']')
++        return out;
++      if (c != ',')
++        throw Error("invalid_json");
++    }
++  }
++  unsigned Hex4() {
++    if (i_ + 4 > s_.size())
++      throw Error("invalid_json");
++    unsigned v = 0;
++    for (int k = 0; k < 4; ++k) {
++      const char c = s_[i_++];
++      v <<= 4;
++      if (c >= '0' && c <= '9')
++        v |= unsigned(c - '0');
++      else if (c >= 'a' && c <= 'f')
++        v |= unsigned(c - 'a' + 10);
++      else if (c >= 'A' && c <= 'F')
++        v |= unsigned(c - 'A' + 10);
++      else
++        throw Error("invalid_json");
++    }
++    return v;
++  }
++  static void Utf8(unsigned cp, std::string* out) {
++    if (cp < 0x80) {
++      out->push_back(char(cp));
++    } else if (cp < 0x800) {
++      out->push_back(char(0xC0 | (cp >> 6)));
++      out->push_back(char(0x80 | (cp & 0x3F)));
++    } else if (cp < 0x10000) {
++      out->push_back(char(0xE0 | (cp >> 12)));
++      out->push_back(char(0x80 | ((cp >> 6) & 0x3F)));
++      out->push_back(char(0x80 | (cp & 0x3F)));
++    } else {
++      out->push_back(char(0xF0 | (cp >> 18)));
++      out->push_back(char(0x80 | ((cp >> 12) & 0x3F)));
++      out->push_back(char(0x80 | ((cp >> 6) & 0x3F)));
++      out->push_back(char(0x80 | (cp & 0x3F)));
++    }
++  }
++  // Validates one raw UTF-8 sequence starting at i_ and copies it.
++  void RawUtf8(std::string* out) {
++    const auto b = static_cast<unsigned char>(s_[i_]);
++    int n;
++    unsigned cp, min;
++    if (b < 0x80) {
++      out->push_back(char(b));
++      ++i_;
++      return;
++    } else if ((b & 0xE0) == 0xC0) {
++      n = 1, cp = b & 0x1F, min = 0x80;
++    } else if ((b & 0xF0) == 0xE0) {
++      n = 2, cp = b & 0x0F, min = 0x800;
++    } else if ((b & 0xF8) == 0xF0) {
++      n = 3, cp = b & 0x07, min = 0x10000;
++    } else {
++      throw Error("invalid_utf8");
++    }
++    if (i_ + n >= s_.size())
++      throw Error("invalid_utf8");
++    for (int k = 1; k <= n; ++k) {
++      const auto c = static_cast<unsigned char>(s_[i_ + k]);
++      if ((c & 0xC0) != 0x80)
++        throw Error("invalid_utf8");
++      cp = (cp << 6) | (c & 0x3F);
++    }
++    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
++      throw Error("invalid_utf8");
++    out->append(s_, i_, n + 1);
++    i_ += n + 1;
++  }
++  std::string String() {
++    ++i_;  // opening quote
++    std::string out;
++    for (;;) {
++      if (i_ >= s_.size())
++        throw Error("invalid_json");
++      const auto c = static_cast<unsigned char>(s_[i_]);
++      if (c == '"') {
++        ++i_;
++        return out;
++      }
++      if (c < 0x20)
++        throw Error("invalid_json");
++      if (c != '\\') {
++        RawUtf8(&out);
++        continue;
++      }
++      if (++i_ >= s_.size())
++        throw Error("invalid_json");
++      const char e = s_[i_++];
++      switch (e) {
++        case '"':
++          out.push_back('"');
++          break;
++        case '\\':
++          out.push_back('\\');
++          break;
++        case '/':
++          out.push_back('/');
++          break;
++        case 'b':
++          out.push_back('\b');
++          break;
++        case 'f':
++          out.push_back('\f');
++          break;
++        case 'n':
++          out.push_back('\n');
++          break;
++        case 'r':
++          out.push_back('\r');
++          break;
++        case 't':
++          out.push_back('\t');
++          break;
++        case 'u': {
++          unsigned cp = Hex4();
++          if (cp >= 0xDC00 && cp <= 0xDFFF)
++            throw Error("invalid_utf8");
++          if (cp >= 0xD800 && cp <= 0xDBFF) {
++            if (i_ + 2 > s_.size() || s_[i_] != '\\' || s_[i_ + 1] != 'u')
++              throw Error("invalid_utf8");
++            i_ += 2;
++            const unsigned low = Hex4();
++            if (low < 0xDC00 || low > 0xDFFF)
++              throw Error("invalid_utf8");
++            cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
++          }
++          Utf8(cp, &out);
++          break;
++        }
++        default:
++          throw Error("invalid_json");
++      }
++    }
++  }
++  Json Number() {
++    const size_t start = i_;
++    if (i_ < s_.size() && s_[i_] == '-')
++      ++i_;
++    if (i_ >= s_.size() || s_[i_] < '0' || s_[i_] > '9')
++      throw Error("invalid_json");
++    if (s_[i_] == '0' && i_ + 1 < s_.size() && s_[i_ + 1] >= '0' &&
++        s_[i_ + 1] <= '9')
++      throw Error("invalid_json");
++    while (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9')
++      ++i_;
++    bool integral = true;
++    if (i_ < s_.size() && s_[i_] == '.') {
++      integral = false;
++      ++i_;
++      if (i_ >= s_.size() || s_[i_] < '0' || s_[i_] > '9')
++        throw Error("invalid_json");
++      while (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9')
++        ++i_;
++    }
++    if (i_ < s_.size() && (s_[i_] == 'e' || s_[i_] == 'E')) {
++      integral = false;
++      ++i_;
++      if (i_ < s_.size() && (s_[i_] == '+' || s_[i_] == '-'))
++        ++i_;
++      if (i_ >= s_.size() || s_[i_] < '0' || s_[i_] > '9')
++        throw Error("invalid_json");
++      while (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9')
++        ++i_;
++    }
++    const std::string text = s_.substr(start, i_ - start);
++    if (integral) {
++      int64_t v = 0;
++      auto [end, err] =
++          std::from_chars(text.data(), text.data() + text.size(), v);
++      if (err == std::errc() && end == text.data() + text.size() &&
++          v >= -kMaxSafe && v <= kMaxSafe)
++        return v;
++    }
++    const double d = std::strtod(text.c_str(), nullptr);
++    if (!std::isfinite(d))
++      throw Error("invalid_json");
++    return d;
++  }
++};
++
++void Escape(const std::string& s, std::string* out) {
++  static const char kHex[] = "0123456789abcdef";
++  out->push_back('"');
++  for (const char ch : s) {
++    const auto c = static_cast<unsigned char>(ch);
++    switch (c) {
++      case '"':
++        out->append("\\\"");
++        break;
++      case '\\':
++        out->append("\\\\");
++        break;
++      case '\b':
++        out->append("\\b");
++        break;
++      case '\f':
++        out->append("\\f");
++        break;
++      case '\n':
++        out->append("\\n");
++        break;
++      case '\r':
++        out->append("\\r");
++        break;
++      case '\t':
++        out->append("\\t");
++        break;
++      default:
++        if (c < 0x20) {
++          out->append("\\u00");
++          out->push_back(kHex[c >> 4]);
++          out->push_back(kHex[c & 0xF]);
++        } else {
++          out->push_back(ch);
++        }
++    }
++  }
++  out->push_back('"');
++}
++
++void Write(const Json& v, std::string* out) {
++  if (v.is_null()) {
++    out->append("null");
++  } else if (v.is_bool()) {
++    out->append(v.boolean() ? "true" : "false");
++  } else if (v.is_int()) {
++    const int64_t n = v.integer();
++    if (n > kMaxSafe || n < -kMaxSafe)
++      throw Error("unsafe_integer");
++    out->append(std::to_string(n));
++  } else if (v.is_string()) {
++    Escape(v.str(), out);
++  } else if (v.is_array()) {
++    out->push_back('[');
++    bool first = true;
++    for (const auto& item : v.array()) {
++      if (!first)
++        out->push_back(',');
++      first = false;
++      Write(item, out);
++    }
++    out->push_back(']');
++  } else if (v.is_object()) {
++    out->push_back('{');
++    bool first = true;
++    // std::map orders by bytes; identical to UTF-16 order for ASCII keys.
++    for (const auto& [key, item] : v.object()) {
++      for (const char c : key)
++        if (static_cast<unsigned char>(c) >= 0x80)
++          throw Error("non_ascii_key");
++      if (!first)
++        out->push_back(',');
++      first = false;
++      Escape(key, out);
++      out->push_back(':');
++      Write(item, out);
++    }
++    out->push_back('}');
++  } else {
++    throw Error("non_integral_number");
++  }
++}
++
++}  // namespace
++
++bool Json::boolean() const {
++  if (!is_bool())
++    throw Error("json_type");
++  return std::get<bool>(v_);
++}
++int64_t Json::integer() const {
++  if (!is_int())
++    throw Error("json_type");
++  return std::get<int64_t>(v_);
++}
++const std::string& Json::str() const {
++  if (!is_string())
++    throw Error("json_type");
++  return std::get<std::string>(v_);
++}
++const Json::Object& Json::object() const {
++  if (!is_object())
++    throw Error("json_type");
++  return std::get<Object>(v_);
++}
++Json::Object& Json::object() {
++  if (is_null())
++    v_ = Object{};
++  if (!is_object())
++    throw Error("json_type");
++  return std::get<Object>(v_);
++}
++const Json::Array& Json::array() const {
++  if (!is_array())
++    throw Error("json_type");
++  return std::get<Array>(v_);
++}
++Json::Array& Json::array() {
++  if (!is_array())
++    throw Error("json_type");
++  return std::get<Array>(v_);
++}
++bool Json::has(const std::string& key) const {
++  return is_object() && object().count(key) != 0;
++}
++const Json& Json::at(const std::string& key) const {
++  const auto& o = object();
++  auto it = o.find(key);
++  if (it == o.end())
++    throw Error("json_missing");
++  return it->second;
++}
++
++Json Parse(const std::string& text) {
++  return Parser(text).Document();
++}
++std::string Canonical(const Json& value) {
++  std::string out;
++  Write(value, &out);
++  return out;
++}
++
++}  // namespace surf::sync
+diff --git a/surf/native/sync/json.h b/surf/native/sync/json.h
+new file mode 100644
+index 0000000..d546c8a
+--- /dev/null
++++ b/surf/native/sync/json.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++// Small strict JSON value for the sync client. Portable C++20, no platform or
++// browser dependencies. Canonical() emits RFC 8785 for the constrained wire
++// domain the sync protocol uses (ASCII keys, safe integers, strings).
++#ifndef SURF_NATIVE_SYNC_JSON_H_
++#define SURF_NATIVE_SYNC_JSON_H_
++
++#include <cstdint>
++#include <initializer_list>
++#include <map>
++#include <stdexcept>
++#include <string>
++#include <variant>
++#include <vector>
++
++namespace surf::sync {
++
++// Error messages are fixed codes. They never carry input text or secrets.
++struct Error : std::runtime_error {
++  using std::runtime_error::runtime_error;
++};
++
++class Json {
++ public:
++  using Object = std::map<std::string, Json>;
++  using Array = std::vector<Json>;
++  using Value = std::variant<std::nullptr_t,
++                             bool,
++                             int64_t,
++                             double,
++                             std::string,
++                             Object,
++                             Array>;
++  Json() : v_(nullptr) {}
++  Json(std::nullptr_t) : v_(nullptr) {}
++  Json(bool v) : v_(v) {}
++  Json(int v) : v_(int64_t{v}) {}
++  Json(int64_t v) : v_(v) {}
++  Json(double v) : v_(v) {}
++  Json(const char* v) : v_(std::string(v)) {}
++  Json(std::string v) : v_(std::move(v)) {}
++  Json(Object v) : v_(std::move(v)) {}
++  Json(Array v) : v_(std::move(v)) {}
++  static Json Obj(std::initializer_list<Object::value_type> v) {
++    return Object(v);
++  }
++  static Json Arr(std::initializer_list<Json> v) { return Array(v); }
++
++  bool is_null() const { return std::holds_alternative<std::nullptr_t>(v_); }
++  bool is_bool() const { return std::holds_alternative<bool>(v_); }
++  bool is_int() const { return std::holds_alternative<int64_t>(v_); }
++  bool is_string() const { return std::holds_alternative<std::string>(v_); }
++  bool is_object() const { return std::holds_alternative<Object>(v_); }
++  bool is_array() const { return std::holds_alternative<Array>(v_); }
++
++  bool boolean() const;
++  int64_t integer() const;
++  const std::string& str() const;
++  const Object& object() const;
++  Object& object();
++  const Array& array() const;
++  Array& array();
++
++  bool has(const std::string& key) const;
++  const Json& at(const std::string& key) const;
++  Json& operator[](const std::string& key) { return object()[key]; }
++  bool operator==(const Json&) const = default;
++
++ private:
++  Value v_;
++};
++
++// Strict parser: rejects duplicate keys, invalid UTF-8, lone surrogates,
++// trailing data and nesting deeper than 32.
++Json Parse(const std::string& text);
++// RFC 8785 canonical form. Refuses non-integral numbers (never on the wire).
++std::string Canonical(const Json& value);
++
++}  // namespace surf::sync
++
++#endif  // SURF_NATIVE_SYNC_JSON_H_
+diff --git a/surf/native/sync/store_history.cc b/surf/native/sync/store_history.cc
+new file mode 100644
+index 0000000..29c258c
+--- /dev/null
++++ b/surf/native/sync/store_history.cc
+@@ -0,0 +1,246 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "native/sync/store_history.h"
++
++#include <charconv>
++
++namespace surf::sync {
++namespace {
++
++history::Authority ToStore(const Authority& a) {
++  return {a.account, a.stream, a.device, a.fence, a.generation, a.enabled};
++}
++history::Intent ToStore(const Intent& i) {
++  return {i.op,      i.kind,   i.entity, i.generation, i.payload, i.base_seq,
++          i.account, i.stream, i.device, i.fence,      i.wire};
++}
++Intent FromStore(const history::Intent& i) {
++  return {i.op,      i.kind,   i.entity, i.generation, i.payload, i.base_seq,
++          i.account, i.stream, i.device, i.fence,      i.wire};
++}
++history::Record ToStore(const Record& r) {
++  return {r.entity,     r.navigation, r.url,     r.title,  r.time,
++          r.transition, r.redirects,  r.payload, r.device, r.revision};
++}
++int64_t Number(const std::string& s) {
++  int64_t v = -1;
++  auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), v);
++  return err == std::errc() && end == s.data() + s.size() ? v : -1;
++}
++
++// Rows of the current binding and history generation (Store meta).
++constexpr char kBinding[] =
++    "account=(SELECT value FROM surf_history_meta WHERE key='account') AND "
++    "stream=(SELECT value FROM surf_history_meta WHERE key='stream') AND "
++    "device=(SELECT value FROM surf_history_meta WHERE key='device') AND "
++    "generation=CAST((SELECT value FROM surf_history_meta WHERE "
++    "key='generation') AS INTEGER)";
++
++bool Intents(bool ok,
++             const std::vector<history::Intent>& in,
++             std::vector<Intent>* out) {
++  out->clear();
++  for (const auto& i : in)
++    out->push_back(FromStore(i));
++  return ok;
++}
++
++}  // namespace
++
++bool StoreHistory::Journal() {
++  // Sync-owned seal journal beside the #7 tables, same database:
++  //   wire NULL     - the helper was (or may have been) asked to seal `op` at
++  //                   `fence`; the outbox row keeps that identity.
++  //   wire NOT NULL - committed exact bytes awaiting `seal_committed`.
++  if (!journal_)
++    journal_ = db_.Execute(
++        "CREATE TABLE IF NOT EXISTS surf_sync_seal(op TEXT PRIMARY KEY,fence "
++        "TEXT NOT NULL,wire BLOB)");
++  return journal_;
++}
++bool StoreHistory::Generation(int64_t* generation) {
++  history::Rows rows;
++  if (!db_.Query("SELECT value FROM surf_history_meta WHERE key='generation'",
++                 {}, &rows) ||
++      rows.size() != 1)
++    return false;
++  const std::string& s = rows[0][0];
++  int64_t v = 0;
++  auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), v);
++  if (err != std::errc() || end != s.data() + s.size() || v < 1)
++    return false;
++  *generation = v;
++  return true;
++}
++bool StoreHistory::Cursor(int64_t* cursor) {
++  return store_.Cursor(cursor);
++}
++bool StoreHistory::SetAuthority(const Authority& authority) {
++  return store_.SetAuthority(ToStore(authority));
++}
++bool StoreHistory::Suspend() {
++  // Capture falls back to local-only (#7 eligibility) until a fresh ready
++  // status re-enables the same binding through SetAuthority.
++  return run_([&] {
++    return db_.Execute(
++        "UPDATE surf_history_meta SET value='0' WHERE key='enabled'");
++  });
++}
++bool StoreHistory::Refence(const Authority& a) {
++  // The helper fences every credential/consent change. An intent the helper
++  // was never asked to seal carries no signature or helper journal entry, so
++  // it can move to the current fence when the binding and history generation
++  // are unchanged. An attempted seal (surf_sync_seal row) may already be
++  // journaled under its original fence even though no bytes were recorded
++  // here: it keeps that fence and stays suspended for #9 recovery. Sealed
++  // bytes and other bindings are never relabelled.
++  if (!a.enabled)
++    return true;
++  if (!Journal())
++    return false;
++  return run_([&] {
++    return db_.Execute(
++        "UPDATE surf_history_outbox SET fence=? WHERE state='pending' AND "
++        "wire IS NULL AND op NOT IN (SELECT op FROM surf_sync_seal) AND "
++        "fence!=? AND account=? AND stream=? AND device=? AND "
++        "generation=CAST(? AS INTEGER) AND generation=CAST((SELECT value FROM "
++        "surf_history_meta WHERE key='generation') AS INTEGER) AND "
++        "(SELECT value FROM surf_history_meta WHERE key='fence')=?",
++        {a.fence, a.fence, a.account, a.stream, a.device,
++         std::to_string(a.generation), a.fence});
++  });
++}
++bool StoreHistory::Pending(std::vector<Intent>* intents) {
++  std::vector<history::Intent> in;
++  return Intents(store_.Pending(&in), in, intents);
++}
++bool StoreHistory::BeginSeal(const Intent& intent) {
++  if (!Journal())
++    return false;
++  return run_([&] {
++    return db_.Execute(
++        "INSERT OR IGNORE INTO surf_sync_seal(op,fence) VALUES(?,?)",
++        {intent.op, intent.fence});
++  });
++}
++bool StoreHistory::Seal(const Intent& intent, const std::string& wire) {
++  if (!Journal())
++    return false;
++  return run_([&] {
++    return store_.Seal(ToStore(intent), wire) &&
++           db_.Execute(
++               "INSERT OR REPLACE INTO surf_sync_seal(op,fence,wire) "
++               "VALUES(?,?,CAST(? AS BLOB))",
++               {intent.op, intent.fence, wire});
++  });
++}
++bool StoreHistory::Unconfirmed(std::vector<Sealed>* sealed) {
++  sealed->clear();
++  history::Rows rows;
++  if (!Journal() ||
++      !db_.Query("SELECT op,wire FROM surf_sync_seal WHERE wire IS NOT NULL "
++                 "ORDER BY rowid LIMIT 100",
++                 {}, &rows))
++    return false;
++  for (const auto& r : rows)
++    sealed->push_back({r[0], r[1]});
++  return true;
++}
++bool StoreHistory::Confirmed(const std::string& op) {
++  if (!Journal())
++    return false;
++  return run_([&] {
++    return db_.Execute(
++        "DELETE FROM surf_sync_seal WHERE op=? AND wire IS NOT NULL", {op});
++  });
++}
++bool StoreHistory::Uploadable(int64_t after, std::vector<Intent>* intents) {
++  // Same predicate as #7 Store::Uploadable, paged by outbox rowid so held
++  // rows earlier in the outbox cannot hide later ones.
++  intents->clear();
++  history::Rows rows;
++  if (!db_.Query(
++          "SELECT op,kind,entity,CAST(generation AS TEXT),payload,"
++          "CAST(base_seq AS TEXT),account,stream,device,fence,"
++          "COALESCE(wire,''),CAST(rowid AS TEXT) FROM surf_history_outbox "
++          "WHERE state='ready' AND " +
++              std::string(kBinding) +
++              " AND (SELECT value FROM surf_history_meta WHERE "
++              "key='enabled')='1' AND ((SELECT value FROM surf_history_meta "
++              "WHERE key='clear_pending')='0' OR kind='clear') AND "
++              "rowid>CAST(? AS INTEGER) ORDER BY rowid LIMIT 100",
++          {std::to_string(after)}, &rows))
++    return false;
++  for (const auto& r : rows) {
++    const int64_t order = Number(r[11]);
++    if (order <= after)
++      return false;
++    intents->push_back({r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
++                        r[9], r[10], order});
++  }
++  return true;
++}
++bool StoreHistory::Outstanding(Backlog* backlog) {
++  history::Rows rows;
++  if (!Journal() ||
++      !db_.Query(
++          "SELECT (SELECT COUNT(*) FROM surf_history_outbox WHERE "
++          "state='ready' AND " +
++              std::string(kBinding) +
++              "),(SELECT COUNT(*) FROM surf_history_outbox o JOIN "
++              "surf_sync_seal s USING(op) WHERE o.state='pending' AND "
++              "o.wire IS NULL AND s.wire IS NULL AND o.fence!=(SELECT value "
++              "FROM surf_history_meta WHERE key='fence') AND " +
++              kBinding +
++              // Same predicate as #7 Store::Pending: what the next seal pass
++              // would pick up (e.g. a replace queued by an acknowledgment).
++              "),(SELECT COUNT(*) FROM surf_history_outbox WHERE "
++              "state='pending' AND (SELECT value FROM surf_history_meta "
++              "WHERE key='enabled')='1' AND fence=(SELECT value FROM "
++              "surf_history_meta WHERE key='fence')),(SELECT COUNT(*) FROM "
++              "surf_sync_seal WHERE wire IS NOT NULL)",
++          {}, &rows) ||
++      rows.size() != 1 || rows[0].size() != 4)
++    return false;
++  backlog->queued = static_cast<int>(Number(rows[0][0]));
++  backlog->suspended = static_cast<int>(Number(rows[0][1]));
++  backlog->pending = static_cast<int>(Number(rows[0][2]));
++  backlog->unconfirmed = static_cast<int>(Number(rows[0][3]));
++  return backlog->queued >= 0 && backlog->suspended >= 0 &&
++         backlog->pending >= 0 && backlog->unconfirmed >= 0;
++}
++bool StoreHistory::Acknowledge(const std::vector<Receipt>& receipts) {
++  return run_([&] {
++    for (const auto& r : receipts)
++      if (!store_.Acknowledge(r.op, r.status, r.seq))
++        return false;
++    return true;
++  });
++}
++bool StoreHistory::ApplyPage(const Authority& authority,
++                             const std::vector<Change>& changes,
++                             int64_t expected,
++                             int64_t next) {
++  return run_([&] {
++    history::Authority a = ToStore(authority);
++    for (const auto& c : changes) {
++      switch (c.kind) {
++        case Change::Kind::kVisit:
++          if (!store_.ApplyRemote(a, ToStore(c.record)))
++            return false;
++          break;
++        case Change::Kind::kDelete:
++          if (!store_.LearnDelete(a, c.entity))
++            return false;
++          break;
++        case Change::Kind::kClear:
++          if (!store_.LearnClear(a, c.generation))
++            return false;
++          a.generation = c.generation;
++          break;
++      }
++    }
++    return store_.AdvanceCursor(a, expected, next);
++  });
++}
++
++}  // namespace surf::sync
+diff --git a/surf/native/sync/store_history.h b/surf/native/sync/store_history.h
+new file mode 100644
+index 0000000..cbe2e02
+--- /dev/null
++++ b/surf/native/sync/store_history.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++// Realizes surf::sync::History over the #7 history Store (native/history).
++// Every call must run on the history DB sequence. `Run` wraps a body in one
++// durable transaction: ChromiumHistory::Run in the browser, a plain SQLite
++// SAVEPOINT in tests. The Store nests its own SAVEPOINTs inside it.
++#ifndef SURF_NATIVE_SYNC_STORE_HISTORY_H_
++#define SURF_NATIVE_SYNC_STORE_HISTORY_H_
++
++#include <functional>
++
++#include "native/history/store.h"
++#include "native/sync/client.h"
++
++namespace surf::sync {
++
++class StoreHistory final : public History {
++ public:
++  using Run = std::function<bool(const std::function<bool()>& body)>;
++  using Decoder = std::function<std::optional<Record>(const std::string&,
++                                                      const std::string&,
++                                                      int64_t,
++                                                      const std::string&)>;
++  StoreHistory(history::Store& store,
++               history::Database& db,
++               Run run,
++               Decoder decoder = DecodeVisit)
++      : store_(store),
++        db_(db),
++        run_(std::move(run)),
++        decoder_(std::move(decoder)) {}
++
++  bool Generation(int64_t* generation) override;
++  bool Cursor(int64_t* cursor) override;
++  bool SetAuthority(const Authority& authority) override;
++  bool Suspend() override;
++  bool Refence(const Authority& authority) override;
++  bool Pending(std::vector<Intent>* intents) override;
++  bool BeginSeal(const Intent& intent) override;
++  bool Seal(const Intent& intent, const std::string& wire) override;
++  bool Unconfirmed(std::vector<Sealed>* sealed) override;
++  bool Confirmed(const std::string& op) override;
++  bool Uploadable(int64_t after, std::vector<Intent>* intents) override;
++  bool Outstanding(Backlog* backlog) override;
++  bool Acknowledge(const std::vector<Receipt>& receipts) override;
++  bool ApplyPage(const Authority& authority,
++                 const std::vector<Change>& changes,
++                 int64_t expected,
++                 int64_t next) override;
++  std::optional<Record> Decode(const std::string& entity,
++                               const std::string& device,
++                               int64_t revision,
++                               const std::string& plaintext) override {
++    return decoder_(entity, device, revision, plaintext);
++  }
++
++ private:
++  history::Store& store_;
++  history::Database& db_;
++  Run run_;
++  Decoder decoder_;
++  bool journal_ = false;
++  bool Journal();
++};
++
++}  // namespace surf::sync
++
++#endif  // SURF_NATIVE_SYNC_STORE_HISTORY_H_
+diff --git a/chrome/browser/surf/sync/BUILD.gn b/chrome/browser/surf/sync/BUILD.gn
+new file mode 100644
+index 0000000..7a1375d
+--- /dev/null
++++ b/chrome/browser/surf/sync/BUILD.gn
+@@ -0,0 +1,46 @@
++# Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++
++# Surf history sync (#44). The portable client in //surf/native/sync reports
++# malformed input by C++ exception, so exceptions are enabled for this target
++# only. Everything else, including the per-profile service in
++# //chrome/browser/ui, stays -fno-exceptions and talks to it solely through
++# surf_sync_runner.h (standard types, nothing throws across it).
++source_set("core") {
++  sources = [
++    "//surf/native/sync/client.cc",
++    "//surf/native/sync/client.h",
++    "//surf/native/sync/helper_ports.cc",
++    "//surf/native/sync/helper_ports.h",
++    "//surf/native/sync/json.cc",
++    "//surf/native/sync/json.h",
++    "//surf/native/sync/store_history.cc",
++    "//surf/native/sync/store_history.h",
++    "surf_sync_runner.cc",
++    "surf_sync_runner.h",
++  ]
++
++  # The portable sources include "native/sync/..." and "native/history/...".
++  include_dirs = [ "//surf" ]
++
++  configs -= [ "//build/config/compiler:no_exceptions" ]
++  configs += [ "//build/config/compiler:exceptions" ]
++
++  # The portable client is reviewed, frozen and shared with the CMake build;
++  # it keeps plain references and function-local statics. Exempt this target
++  # from the Chromium style/raw_ptr and unsafe-buffers plugins and the
++  # exit-time-destructor warning rather than fork it.
++  if (is_clang) {
++    configs -= [
++      "//build/config/clang:find_bad_constructs",
++      "//build/config/clang:unsafe_buffers",
++    ]
++  }
++  configs += [ "//build/config/compiler:no_exit_time_destructors" ]
++
++  deps = [
++    "//base",
++    "//components/history/core/browser",
++    "//sql",
++    "//url",
++  ]
++}
+diff --git a/chrome/browser/surf/sync/surf_sync_runner.cc b/chrome/browser/surf/sync/surf_sync_runner.cc
+new file mode 100644
+index 0000000..5876cfb
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_runner.cc
+@@ -0,0 +1,304 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "chrome/browser/surf/sync/surf_sync_runner.h"
++
++#include <optional>
++#include <utility>
++#include <vector>
++
++#include "components/history/core/browser/history_database.h"
++#include "native/sync/client.h"
++#include "native/sync/helper_ports.h"
++#include "native/sync/json.h"
++#include "native/sync/store_history.h"
++#include "surf/native/history/chromium_database.h"
++#include "surf/native/history/chromium_history.h"
++
++namespace surf::sync_runner {
++namespace {
++
++using sync::Json;
++
++// The Chromium History port. Every call constructs the accepted #7 adapter on
++// the HistoryBackend sequence (README: "Every port call must run on the
++// HistoryBackend task runner") and returns before the next helper call, so a
++// seal or acknowledgement is durably committed by ChromiumHistory::Run
++// (savepoint + CommitSurfChanges) before the client continues.
++class BackendHistory final : public sync::History {
++ public:
++  BackendHistory(const OnHistory& on_history, const Current& current)
++      : on_history_(on_history), current_(current) {}
++
++  // True when a SetAuthority was refused because `current` answered false.
++  bool stale() const { return stale_; }
++
++  bool Generation(int64_t* generation) override {
++    return Hop([&](sync::History& h) { return h.Generation(generation); });
++  }
++  bool Cursor(int64_t* cursor) override {
++    return Hop([&](sync::History& h) { return h.Cursor(cursor); });
++  }
++  bool SetAuthority(const sync::Authority& authority) override {
++    // The durable boundary: checked on the History sequence immediately
++    // before the commit, so an account action that started first refuses it,
++    // and one that starts after it posts its Suspend behind it.
++    return Hop([&](sync::History& h) {
++      if (current_ && !current_()) {
++        stale_ = true;
++        return false;
++      }
++      return h.SetAuthority(authority);
++    });
++  }
++  bool Suspend() override {
++    return Hop([&](sync::History& h) { return h.Suspend(); });
++  }
++  bool Refence(const sync::Authority& authority) override {
++    return Hop([&](sync::History& h) { return h.Refence(authority); });
++  }
++  bool Pending(std::vector<sync::Intent>* intents) override {
++    return Hop([&](sync::History& h) { return h.Pending(intents); });
++  }
++  bool BeginSeal(const sync::Intent& intent) override {
++    return Hop([&](sync::History& h) { return h.BeginSeal(intent); });
++  }
++  bool Seal(const sync::Intent& intent, const std::string& wire) override {
++    return Hop([&](sync::History& h) { return h.Seal(intent, wire); });
++  }
++  bool Unconfirmed(std::vector<sync::Sealed>* sealed) override {
++    return Hop([&](sync::History& h) { return h.Unconfirmed(sealed); });
++  }
++  bool Confirmed(const std::string& op) override {
++    return Hop([&](sync::History& h) { return h.Confirmed(op); });
++  }
++  bool Uploadable(int64_t after, std::vector<sync::Intent>* intents) override {
++    return Hop([&](sync::History& h) { return h.Uploadable(after, intents); });
++  }
++  bool Outstanding(sync::Backlog* backlog) override {
++    return Hop([&](sync::History& h) { return h.Outstanding(backlog); });
++  }
++  bool Acknowledge(const std::vector<sync::Receipt>& receipts) override {
++    return Hop([&](sync::History& h) { return h.Acknowledge(receipts); });
++  }
++  bool ApplyPage(const sync::Authority& authority,
++                 const std::vector<sync::Change>& changes,
++                 int64_t expected,
++                 int64_t next) override {
++    return Hop([&](sync::History& h) {
++      return h.ApplyPage(authority, changes, expected, next);
++    });
++  }
++  // README: the Chromium decoder is DecodeVerifiedRecord (GURL canonical form
++  // and sensitive-URL checks). Pure; runs on the worker.
++  std::optional<sync::Record> Decode(const std::string& entity,
++                                     const std::string& device,
++                                     int64_t revision,
++                                     const std::string& plaintext) override {
++    return Verified(entity, device, revision, plaintext);
++  }
++
++  static std::optional<sync::Record> Verified(const std::string& entity,
++                                              const std::string& device,
++                                              int64_t revision,
++                                              const std::string& plaintext) {
++    std::optional<history::Record> r =
++        history::DecodeVerifiedRecord(entity, device, revision, plaintext);
++    if (!r)
++      return std::nullopt;
++    sync::Record out;
++    out.entity = r->entity;
++    out.navigation = r->navigation;
++    out.url = r->url;
++    out.title = r->title;
++    out.time = r->time;
++    out.transition = r->transition;
++    out.redirects = r->redirects;
++    out.payload = r->payload;
++    out.device = r->device;
++    out.revision = r->revision;
++    return out;
++  }
++
++  // Runs `port` against the #7 store; History sequence only.
++  static bool OnStore(::history::HistoryBackend& backend,
++                      ::history::HistoryDatabase& db,
++                      const std::function<bool(sync::History&)>& port) {
++    bool result = false;
++    try {
++        history::ChromiumHistory chromium(backend, db);
++        history::ChromiumDatabase database(db.GetSurfDatabase());
++        sync::StoreHistory store(
++            chromium.store(), database,
++            [&chromium](const std::function<bool()>& body) {
++              // No exception may cross ChromiumHistory::Run (built without
++              // exceptions): a throw inside the body is a failed change, which
++              // Run rolls back to its savepoint.
++              return chromium.Run([&body](history::Store&) {
++                try {
++                  return body();
++                } catch (...) {
++                  return false;
++                }
++              });
++            },
++            &Verified);
++        result = port(store);
++      } catch (...) {
++        result = false;
++      }
++    return result;
++  }
++
++ private:
++  bool Hop(const std::function<bool(sync::History&)>& port) {
++    bool result = false;
++    const bool ran = on_history_([&](::history::HistoryBackend& backend,
++                                     ::history::HistoryDatabase& db) {
++      result = OnStore(backend, db, port);
++    });
++    return ran && result;
++  }
++
++  const OnHistory& on_history_;
++  const Current& current_;
++  bool stale_ = false;
++};
++
++Json CallJson(const CallHelper& call, const Json& request) {
++  HelperReply reply = call(sync::Canonical(request));
++  if (!reply.ok)
++    throw sync::Error(reply.error.empty() ? "account_helper_unavailable"
++                                          : reply.error);
++  return sync::Parse(reply.result_json);
++}
++
++}  // namespace
++
++Round RunRound(const CallHelper& call,
++               const OnHistory& on_history,
++               const Current& current,
++               const std::function<HelperReply()>& refresh) {
++  Round out;
++  try {
++    BackendHistory history(on_history, current);
++    const auto run = [&]() {
++      // A fresh client and ports per pass: nothing from the first pass's
++      // status, generation or fence carries into the renewed round.
++      sync::HelperPorts ports(
++          [&call](const Json& request) { return CallJson(call, request); });
++      sync::Client client(history, ports, ports);
++      return client.Sync();
++    };
++    sync::Report report = run();
++    if (refresh && report.state == "stopped" &&
++        report.code == "invalid_token") {
++      const HelperReply renewed = refresh();
++      if (renewed.ok) {
++        out.refresh = "ok";
++        report = run();
++      } else if (renewed.error == "refresh_deferred") {
++        out.refresh = "deferred";  // Not sent; still invalid_token.
++      } else if (renewed.error == "refresh_spent") {
++        out.refresh = "spent";
++      } else {
++        out.refresh = "failed";
++        report.code = renewed.error.empty() ? "refresh_failed" : renewed.error;
++      }
++    }
++    out.state = report.state;
++    out.code = report.code;
++    out.retry_after_ms = report.retry_after_ms;
++    out.report_json = sync::Canonical(report.ToJson());
++  } catch (...) {
++    const std::string attempted = out.refresh;
++    out = Round();
++    out.state = "stopped";
++    out.code = "client_error";
++    out.refresh = attempted;
++  }
++  return out;
++}
++
++Bound Bind(const CallHelper& call,
++           const OnHistory& on_history,
++           const ExpectedAuthority& expected,
++           const Current& current) {
++  Bound out;
++  try {
++    BackendHistory history(on_history, current);
++    sync::HelperPorts ports(
++        [&call](const Json& request) { return CallJson(call, request); });
++    // Mirrors the local prefix of sync::Client::Round (client.cc): every
++    // path that does not end with an enabled, refenced authority suspends
++    // capture, as Round's Suspended() does.
++    const auto fail = [&history, &out](std::string code) {
++      out.ok = false;
++      out.code = history.Suspend() ? std::move(code) : "suspend_failed";
++      return out;
++    };
++    // "" when `status` is enrolled, ready and exactly `expected`.
++    const auto mismatch = [&expected](const sync::AccountStatus& status)
++        -> std::string {
++      if (!status.enrolled)
++        return "not_enrolled";
++      if (expected.authority_generation < 1 ||
++          expected.authority_generation > 9007199254740991LL ||
++          status.account != expected.account ||
++          status.stream != expected.stream ||
++          status.device != expected.device ||
++          status.authority_generation != expected.authority_generation)
++        return "authority_changed";
++      if (!status.ready)
++        return "disabled";
++      return "";
++    };
++    sync::AccountStatus status;
++    try {
++      status = ports.Status();
++    } catch (const sync::Error& e) {
++      return fail(e.what());
++    }
++    int64_t generation = 0;
++    if (!history.Generation(&generation))
++      return fail("history_unavailable");
++    if (std::string code = mismatch(status); !code.empty())
++      return fail(std::move(code));
++    const sync::Authority authority{status.account,
++                                    status.stream,
++                                    status.device,
++                                    std::to_string(status.authority_generation),
++                                    generation,
++                                    status.ready};
++    if (!history.SetAuthority(authority))
++      return fail(history.stale() ? "account_changed" : "authority_refused");
++    if (!history.Refence(authority))
++      return fail("refence_failed");
++    // An extra check only; ordering comes from `current` at the commit and
++    // the caller's epoch re-check before it reports ready.
++    try {
++      if (std::string code = mismatch(ports.Status()); !code.empty())
++        return fail(std::move(code));
++    } catch (const sync::Error& e) {
++      return fail(e.what());
++    }
++    out.ok = true;
++    out.code.clear();
++  } catch (...) {
++    out = Bound();
++    out.code = "client_error";
++  }
++  return out;
++}
++
++HistoryWork SuspendCaptureWork() {
++  return [](::history::HistoryBackend& backend,
++            ::history::HistoryDatabase& db) {
++    BackendHistory::OnStore(backend, db,
++                            [](sync::History& h) { return h.Suspend(); });
++  };
++}
++
++int64_t Backoff(int attempt, double unit, int64_t retry_after_ms) {
++  return sync::BackoffMs(attempt, unit, retry_after_ms);
++}
++
++}  // namespace surf::sync_runner
+diff --git a/chrome/browser/surf/sync/surf_sync_runner.h b/chrome/browser/surf/sync/surf_sync_runner.h
+new file mode 100644
+index 0000000..5461ce5
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_runner.h
+@@ -0,0 +1,150 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#ifndef CHROME_BROWSER_SURF_SYNC_SURF_SYNC_RUNNER_H_
++#define CHROME_BROWSER_SURF_SYNC_SURF_SYNC_RUNNER_H_
++
++// The one boundary between Chromium code (built without C++ exceptions) and
++// the portable sync client in //surf/native/sync (which reports malformed
++// input by exception). Only standard types cross it; nothing here throws.
++
++#include <cstdint>
++#include <functional>
++#include <string>
++
++namespace history {
++class HistoryBackend;
++class HistoryDatabase;
++}  // namespace history
++
++namespace surf::sync_runner {
++
++struct HelperReply {
++  bool ok = false;
++  std::string result_json;  // ok: the helper's `result` value, as JSON.
++  std::string error;        // !ok: the helper's fixed error code.
++};
++// Sends one fixed helper action (JSON object) and blocks the calling worker
++// until it is answered. A dropped request must answer !ok.
++using CallHelper = std::function<HelperReply(const std::string& request_json)>;
++
++using HistoryWork =
++    std::function<void(::history::HistoryBackend&, ::history::HistoryDatabase&)>;
++// Runs `work` on the HistoryBackend sequence and blocks until it has run
++// (true) or can no longer run (false: history unavailable or shutting down).
++using OnHistory = std::function<bool(const HistoryWork& work)>;
++// The caller's account-action epoch check: true while no account action that
++// invalidates this round or bind has started since it was requested. Called
++// on the History sequence inside the SetAuthority commit hop, so it must be
++// thread-safe (atomic reads). A null Current is always current.
++using Current = std::function<bool()>;
++
++struct Round {
++  std::string state;  // Client report state: synced, held, offline, retry,
++                      // stopped, suspended, disabled, not_enrolled.
++  std::string code;   // Stable code, never content.
++  int64_t retry_after_ms = -1;
++  std::string report_json;  // Counts only; never URLs, titles or tokens.
++  // Token renewal (#9 contract): "" not needed, "ok" renewed and the round
++  // re-run from a fresh status, "failed" the helper refused (code is the
++  // helper's error; sync stays stopped until a fresh sign-in), "deferred"
++  // not sent because the network was not known to be online, "spent" not
++  // sent because an earlier attempt failed.
++  std::string refresh;
++};
++
++// One Client::Sync round. Must run on a worker that may block; every History
++// port call is made through `on_history`, every helper action through `call`.
++//
++// When the round stops with `invalid_token` (it reached the handshake, so the
++// profile was enrolled, ready and bound this round) and `refresh` is set,
++// `refresh` is called once to send the helper's argument-free `refresh`
++// action. The caller decides at that moment whether to send it: it answers
++// !ok with "refresh_deferred" (network not known online) or "refresh_spent"
++// (an earlier attempt failed) without sending anything. On success the round
++// is re-run once from a fresh status (new authority generation and fence,
++// validated handshake before any transport); a begun seal keeps its original
++// fence. On a helper failure the round stays stopped with the helper's code.
++// invalid_token is not proof of expiry: this is one bounded attempt to renew.
++//
++// Every SetAuthority (here and in Bind) first checks `current` on the History
++// sequence; a stale epoch refuses the commit, so a round or bind that read its
++// status before an account action began can never re-enable capture.
++Round RunRound(const CallHelper& call,
++               const OnHistory& on_history,
++               const Current& current,
++               const std::function<HelperReply()>& refresh);
++
++// Binds the profile's history to the helper's current verified authority
++// without any network call: the local prefix of a round (helper `status`,
++// History generation, SetAuthority, Refence). Once it returns ok, every visit
++// committed on the History sequence is captured for sync; earlier `local`
++// rows are untouched. Any failure leaves capture disabled (Suspend or a
++// disabled authority), so no stale authority stays enabled.
++//
++// `expected` is the identity the caller's helper reply announced. A fresh
++// helper `status` is read here and must be ready and match it exactly
++// (account, stream, device and authority generation); otherwise the bind
++// fails with `authority_changed` and nothing is bound, so a delayed
++// completion for one account can never report another as ready.
++//
++// The commit is ordered against account actions by `current`, checked on the
++// History sequence immediately before SetAuthority commits: false refuses it
++// (`account_changed`, capture suspended). The caller invalidates `current`
++// and then posts a capture Suspend to the History sequence when an action
++// starts, so a commit that passed the check is always followed by that
++// Suspend; the caller re-checks its epoch before reporting the bind ready.
++// After the commit the helper `status` is read again as an extra check (must
++// still be ready and match). Every failure after the commit suspends capture.
++struct ExpectedAuthority {
++  std::string account;  // binding.account_id
++  std::string stream;   // binding.stream_id
++  std::string device;   // device_id
++  int64_t authority_generation = 0;  // 1..2^53-1
++};
++struct Bound {
++  bool ok = false;
++  std::string code;  // ok: empty. Otherwise a stable code, never content.
++};
++Bound Bind(const CallHelper& call,
++           const OnHistory& on_history,
++           const ExpectedAuthority& expected,
++           const Current& current);
++
++// History-sequence work that suspends capture through the #7 store (the same
++// Suspend a failed round or bind performs).
++HistoryWork SuspendCaptureWork();
++
++// The client's jittered backoff (unit in [0,1]).
++int64_t Backoff(int attempt, double unit, int64_t retry_after_ms);
++
++// UI-sequence bookkeeping for a token renewal deferred at dispatch because no
++// connection was known. Header-only and standard-only so the callback
++// orderings are tested deterministically outside the browser
++// (native/sync/chromium_tests/renewal_deferral_test.cc).
++class RenewalDeferral {
++ public:
++  // Called by the dispatch check itself, in the same UI task that found no
++  // known connection, so a known-online notification that arrives before the
++  // round reports completion already sees the deferral.
++  void Deferred() { pending_ = true; }
++
++  // A known-online connection notification. True: a round must run (after
++  // the one in flight, if any) so the deferred renewal can be sent.
++  bool OnOnline() const { return pending_; }
++
++  // The round reported; `deferred` says its renewal was deferred. True when
++  // it must re-run promptly because a connection is already known, whether
++  // or not that connection's notification was seen.
++  bool RoundDone(bool deferred, bool online_now) {
++    pending_ = deferred;
++    return deferred && online_now;
++  }
++
++  bool pending() const { return pending_; }
++
++ private:
++  bool pending_ = false;
++};
++
++}  // namespace surf::sync_runner
++
++#endif  // CHROME_BROWSER_SURF_SYNC_SURF_SYNC_RUNNER_H_
+diff --git a/chrome/browser/surf/sync/surf_sync_service.cc b/chrome/browser/surf/sync/surf_sync_service.cc
+new file mode 100644
+index 0000000..98015d6
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_service.cc
+@@ -0,0 +1,660 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "chrome/browser/surf/sync/surf_sync_service.h"
++
++#include <algorithm>
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/i18n/time_formatting.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/logging.h"
++#include "base/memory/ref_counted.h"
++#include "base/rand_util.h"
++#include "base/strings/string_util.h"
++#include "base/synchronization/waitable_event.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/surf/account/surf_account_client.h"
++#include "components/history/core/browser/history_db_task.h"
++#include "content/public/browser/network_service_instance.h"
++
++namespace surf {
++
++// A worker blocked on a UI or history hop. The Signaller travels with the
++// hop; whether the hop completes or is dropped (service gone, history shut
++// down, task cancelled), destroying the Signaller wakes the worker.
++struct SurfSyncService::Rendezvous
++    : public base::RefCountedThreadSafe<Rendezvous> {
++  base::WaitableEvent done;
++  bool ran = false;
++  sync_runner::HelperReply reply;
++
++ private:
++  friend class base::RefCountedThreadSafe<Rendezvous>;
++  ~Rendezvous() = default;
++};
++
++class SurfSyncService::Signaller {
++ public:
++  explicit Signaller(scoped_refptr<Rendezvous> rendezvous)
++      : rendezvous_(std::move(rendezvous)) {}
++  Signaller(const Signaller&) = delete;
++  Signaller& operator=(const Signaller&) = delete;
++  ~Signaller() { rendezvous_->done.Signal(); }
++  Rendezvous& get() { return *rendezvous_; }
++
++ private:
++  scoped_refptr<Rendezvous> rendezvous_;
++};
++
++namespace {
++
++constexpr base::TimeDelta kStartupDelay = base::Seconds(15);
++constexpr base::TimeDelta kChangeDelay = base::Seconds(10);
++constexpr base::TimeDelta kRequestDelay = base::Seconds(1);
++constexpr base::TimeDelta kSyncedPoll = base::Minutes(15);
++constexpr base::TimeDelta kHeldRetry = base::Minutes(1);
++constexpr base::TimeDelta kInactivePoll = base::Minutes(15);
++// Without a binding, local changes re-check enrolment at most this often.
++constexpr base::TimeDelta kNotEnrolledQuiet = base::Minutes(5);
++
++using Rendezvous = SurfSyncService::Rendezvous;
++using Signaller = SurfSyncService::Signaller;
++
++// Runs on the HistoryBackend sequence.
++class HopTask : public history::HistoryDBTask {
++ public:
++  HopTask(const sync_runner::HistoryWork* work,
++          std::unique_ptr<Signaller> signaller)
++      : work_(work), signaller_(std::move(signaller)) {}
++  bool RunOnDBThread(history::HistoryBackend* backend,
++                     history::HistoryDatabase* db) override {
++    if (backend && db) {
++      (*work_)(*backend, *db);
++      signaller_->get().ran = true;
++    }
++    signaller_.reset();  // Wake the worker now, not after the UI reply.
++    return true;
++  }
++  void DoneRunOnMainThread() override {}
++
++ private:
++  raw_ptr<const sync_runner::HistoryWork> work_;
++  std::unique_ptr<Signaller> signaller_;
++};
++
++// Runs owned work on the HistoryBackend sequence (capture Suspend).
++class OwnedWorkTask : public history::HistoryDBTask {
++ public:
++  explicit OwnedWorkTask(sync_runner::HistoryWork work)
++      : work_(std::move(work)) {}
++  bool RunOnDBThread(history::HistoryBackend* backend,
++                     history::HistoryDatabase* db) override {
++    if (backend && db)
++      work_(*backend, *db);
++    return true;
++  }
++  void DoneRunOnMainThread() override {}
++
++ private:
++  sync_runner::HistoryWork work_;
++};
++
++// Worker side. Blocks until the UI/history hop answers or is dropped.
++sync_runner::HelperReply CallHelperBlocking(
++    scoped_refptr<base::SequencedTaskRunner> ui,
++    base::WeakPtr<SurfSyncService> service,
++    const std::string& request_json) {
++  auto rendezvous = base::MakeRefCounted<Rendezvous>();
++  ui->PostTask(FROM_HERE,
++               base::BindOnce(&SurfSyncService::CallHelperOnUI, service,
++                              request_json,
++                              std::make_unique<Signaller>(rendezvous)));
++  rendezvous->done.Wait();
++  if (!rendezvous->ran) {
++    sync_runner::HelperReply dropped;
++    dropped.error = "sync_service_shutdown";
++    return dropped;
++  }
++  return std::move(rendezvous->reply);
++}
++
++sync_runner::HelperReply RefreshBlocking(
++    scoped_refptr<base::SequencedTaskRunner> ui,
++    base::WeakPtr<SurfSyncService> service) {
++  auto rendezvous = base::MakeRefCounted<Rendezvous>();
++  ui->PostTask(FROM_HERE,
++               base::BindOnce(&SurfSyncService::RefreshOnUI, service,
++                              std::make_unique<Signaller>(rendezvous)));
++  rendezvous->done.Wait();
++  if (!rendezvous->ran) {
++    sync_runner::HelperReply dropped;
++    dropped.error = "sync_service_shutdown";
++    return dropped;
++  }
++  return std::move(rendezvous->reply);
++}
++
++bool RunOnHistoryBlocking(scoped_refptr<base::SequencedTaskRunner> ui,
++                          base::WeakPtr<SurfSyncService> service,
++                          const sync_runner::HistoryWork& work) {
++  auto rendezvous = base::MakeRefCounted<Rendezvous>();
++  ui->PostTask(FROM_HERE,
++               base::BindOnce(&SurfSyncService::RunOnHistoryOnUI, service,
++                              base::Unretained(&work),
++                              std::make_unique<Signaller>(rendezvous)));
++  rendezvous->done.Wait();
++  return rendezvous->ran;
++}
++
++using Epochs = SurfSyncService::Epochs;
++
++sync_runner::Round RunRoundOnWorker(scoped_refptr<base::SequencedTaskRunner> ui,
++                                    base::WeakPtr<SurfSyncService> service,
++                                    scoped_refptr<Epochs> epochs,
++                                    uint64_t account_epoch) {
++  return sync_runner::RunRound(
++      [ui, service](const std::string& request_json) {
++        return CallHelperBlocking(ui, service, request_json);
++      },
++      [ui, service](const sync_runner::HistoryWork& work) {
++        return RunOnHistoryBlocking(ui, service, work);
++      },
++      // History sequence, inside the SetAuthority commit hop.
++      [epochs, account_epoch]() {
++        return !epochs->held.load() && epochs->account.load() == account_epoch;
++      },
++      [ui, service]() { return RefreshBlocking(ui, service); });
++}
++
++sync_runner::Bound RunBindOnWorker(scoped_refptr<base::SequencedTaskRunner> ui,
++                                   base::WeakPtr<SurfSyncService> service,
++                                   sync_runner::ExpectedAuthority expected,
++                                   scoped_refptr<Epochs> epochs,
++                                   uint64_t account_epoch,
++                                   uint64_t refresh_epoch) {
++  return sync_runner::Bind(
++      [ui, service](const std::string& request_json) {
++        return CallHelperBlocking(ui, service, request_json);
++      },
++      [ui, service](const sync_runner::HistoryWork& work) {
++        return RunOnHistoryBlocking(ui, service, work);
++      },
++      expected,
++      // History sequence, inside the SetAuthority commit hop.
++      [epochs, account_epoch, refresh_epoch]() {
++        return epochs->account.load() == account_epoch &&
++               epochs->refresh.load() == refresh_epoch;
++      });
++}
++
++void ReplyToWorker(std::unique_ptr<Signaller> signaller,
++                   base::DictValue reply) {
++  sync_runner::HelperReply& out = signaller->get().reply;
++  const std::optional<bool> ok = reply.FindBool("ok");
++  if (ok.value_or(false)) {
++    const base::Value* result = reply.Find("result");
++    // Integers beyond int32 arrive as doubles; write them without a ".0".
++    if (result &&
++        base::JSONWriter::WriteWithOptions(
++            *result, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION,
++            &out.result_json)) {
++      out.ok = true;
++    } else {
++      out.error = "account_helper_invalid_reply";
++    }
++  } else {
++    const std::string* error = reply.FindString("error");
++    out.error = error ? *error : "account_helper_invalid_reply";
++  }
++  signaller->get().ran = true;
++}
++
++}  // namespace
++
++SurfSyncService::Epochs::Epochs() = default;
++SurfSyncService::Epochs::~Epochs() = default;
++
++SurfSyncService::PendingBind::PendingBind(
++    sync_runner::ExpectedAuthority expected,
++    BindCallback done,
++    uint64_t account_epoch,
++    uint64_t refresh_epoch)
++    : expected(std::move(expected)),
++      done(std::move(done)),
++      account_epoch(account_epoch),
++      refresh_epoch(refresh_epoch) {}
++SurfSyncService::PendingBind::PendingBind(PendingBind&&) = default;
++SurfSyncService::PendingBind& SurfSyncService::PendingBind::operator=(
++    PendingBind&&) = default;
++SurfSyncService::PendingBind::~PendingBind() = default;
++
++SurfSyncService::SurfSyncService(Profile* profile,
++                                 history::HistoryService* history)
++    : profile_(profile),
++      history_(history),
++      epochs_(base::MakeRefCounted<Epochs>()) {
++  AddAccountActionObserver(this);
++  account_observed_ = true;
++  status_.Set("state", "starting");
++  status_.Set("running", false);
++  status_.Set("rounds", 0);
++  history_observation_.Observe(history_.get());
++  if (auto* tracker = content::GetNetworkConnectionTracker()) {
++    tracker->AddNetworkConnectionObserver(this);
++    network_observed_ = true;
++  }
++  Schedule(kStartupDelay);
++}
++
++SurfSyncService::~SurfSyncService() = default;
++
++void SurfSyncService::Shutdown() {
++  shut_down_ = true;
++  timer_.Stop();
++  if (account_observed_) {
++    RemoveAccountActionObserver(this);
++    account_observed_ = false;
++  }
++  if (network_observed_) {
++    if (auto* tracker = content::GetNetworkConnectionTracker())
++      tracker->RemoveNetworkConnectionObserver(this);
++    network_observed_ = false;
++  }
++  history_observation_.Reset();
++  auto binds = std::move(binds_);
++  binds_.clear();
++  for (auto& bind : binds)
++    std::move(bind.done).Run(false, "sync_service_shutdown");
++  // Drop queued history hops and helper replies; their Signallers wake a
++  // blocked worker, whose round then ends as history_unavailable/suspended.
++  tracker_.TryCancelAll();
++  weak_factory_.InvalidateWeakPtrs();
++  history_ = nullptr;
++}
++
++void SurfSyncService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void SurfSyncService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++void SurfSyncService::RequestSync() {
++  quiet_until_ = base::TimeTicks();
++  attempt_ = 0;
++  Schedule(kRequestDelay);
++}
++
++void SurfSyncService::BindAuthority(
++    const sync_runner::ExpectedAuthority& expected,
++    BindCallback done) {
++  if (shut_down_ || !history_) {
++    std::move(done).Run(false, "sync_service_shutdown");
++    return;
++  }
++  // The epochs as of this request: any account action that starts after it,
++  // or a service refresh, makes this bind stale.
++  binds_.emplace_back(expected, std::move(done), epochs_->account.load(),
++                      epochs_->refresh.load());
++  StartBind();  // No-op while a round, bind or account action runs.
++}
++
++void SurfSyncService::StartBind() {
++  if (shut_down_ || !history_ || running_ || account_actions_ > 0 ||
++      binds_.empty())
++    return;
++  running_ = true;
++  PendingBind bind = std::move(binds_.front());
++  binds_.erase(binds_.begin());
++  sync_runner::ExpectedAuthority expected = bind.expected;
++  const uint64_t account_epoch = bind.account_epoch;
++  const uint64_t refresh_epoch = bind.refresh_epoch;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      // User-visible: the account UI waits on it.
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskPriority::USER_BLOCKING,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(&RunBindOnWorker,
++                     base::SequencedTaskRunner::GetCurrentDefault(),
++                     weak_factory_.GetWeakPtr(), std::move(expected), epochs_,
++                     account_epoch, refresh_epoch),
++      base::BindOnce(
++          [](base::WeakPtr<SurfSyncService> service, PendingBind bind,
++             sync_runner::Bound bound) {
++            if (!service) {
++              std::move(bind.done).Run(false, "sync_service_shutdown");
++              return;
++            }
++            service->OnBindDone(std::move(bind), bound.ok,
++                                std::move(bound.code));
++          },
++          weak_factory_.GetWeakPtr(), std::move(bind)));
++}
++
++void SurfSyncService::OnBindDone(PendingBind bind,
++                                 bool bound,
++                                 std::string code) {
++  running_ = false;
++  // The readiness boundary, on the UI sequence that orders action starts:
++  // an action that started after the commit already posted a Suspend behind
++  // it; this bind must not report ready for the old authority.
++  if (bound && (account_actions_ > 0 ||
++                epochs_->account.load() != bind.account_epoch ||
++                epochs_->refresh.load() != bind.refresh_epoch)) {
++    bound = false;
++    code = "account_changed";
++    PostSuspend();
++  }
++  if (bound)
++    epochs_->held.store(false);  // A completed, current enable/sign-in.
++  BindCallback done = std::move(bind.done);
++  // A timer round or change that arrived during the bind was deferred.
++  const bool deferred = rerun_;
++  rerun_ = false;
++  // State and code only.
++  VLOG(1) << "Surf history sync bind: bound=" << bound << " code=" << code;
++  if (!shut_down_ && history_) {
++    if (bound) {
++      refresh_spent_ = false;  // A fresh confirmed authority (e.g. sign-in).
++      RequestSync();
++    }
++    else if (deferred)
++      Schedule(kChangeDelay);  // Restore the deferred round; not a retry.
++  }
++  // Last: the callback may destroy UI or call back into this service.
++  base::WeakPtr<SurfSyncService> self = weak_factory_.GetWeakPtr();
++  std::move(done).Run(bound, code);
++  if (self)
++    self->StartBind();  // The next queued bind, if any.
++}
++
++void SurfSyncService::OnAccountActionStarted(Profile* profile,
++                                             const std::string& action) {
++  if (profile != profile_ || shut_down_ || action == "status")
++    return;
++  ++account_actions_;
++  epochs_->account.fetch_add(1);  // Before the Suspend is posted.
++  const bool stopping = action == "disable" || action == "sign_out";
++  if (stopping)
++    epochs_->held.store(true);
++  if (running_)
++    reconcile_ = true;
++  // A running round or bind may already have committed from the old status;
++  // a stopping action closes capture now, whatever the helper answers.
++  if (running_ || stopping)
++    PostSuspend();
++  VLOG(1) << "Surf history sync: account action started: " << action;
++}
++
++void SurfSyncService::OnAccountActionFinished(Profile* profile,
++                                              const std::string& action) {
++  if (profile != profile_ || shut_down_ || action == "status" ||
++      account_actions_ <= 0)
++    return;
++  if (--account_actions_ > 0)
++    return;
++  // Run only what the gate deferred, once; never a new round per action.
++  if ((round_gated_ || reconcile_) && !epochs_->held.load()) {
++    round_gated_ = false;
++    reconcile_ = false;
++    Schedule(kRequestDelay);
++  }
++  StartBind();  // Queued binds read the helper's post-action status.
++}
++
++void SurfSyncService::PostSuspend() {
++  if (shut_down_ || !history_)
++    return;
++  history_->ScheduleDBTask(
++      FROM_HERE,
++      std::make_unique<OwnedWorkTask>(sync_runner::SuspendCaptureWork()),
++      &tracker_);
++}
++
++void SurfSyncService::OnURLVisited(history::HistoryService*,
++                                   const history::VisitedURLInfo& info) {
++  // Visits the client applied from other devices carry a surf: originator;
++  // they are not local changes and must not re-trigger a round.
++  if (base::StartsWith(info.visit_row.originator_cache_guid, "surf:"))
++    return;
++  Schedule(kChangeDelay);
++}
++
++void SurfSyncService::OnURLsModified(history::HistoryService*,
++                                     const history::URLRows&) {
++  Schedule(kChangeDelay);  // Title updates queue a replace.
++}
++
++void SurfSyncService::OnHistoryDeletions(history::HistoryService*,
++                                         const history::DeletionInfo&) {
++  Schedule(kChangeDelay);
++}
++
++void SurfSyncService::HistoryServiceBeingDeleted(history::HistoryService*) {
++  timer_.Stop();
++  history_observation_.Reset();
++  tracker_.TryCancelAll();
++  history_ = nullptr;
++}
++
++void SurfSyncService::OnConnectionChanged(
++    net::NetworkChangeNotifier::ConnectionType type) {
++  if (type == net::NetworkChangeNotifier::CONNECTION_NONE ||
++      type == net::NetworkChangeNotifier::CONNECTION_UNKNOWN)
++    return;
++  if (state_ == "offline" || state_ == "retry" ||
++      renewal_.OnOnline()) {
++    attempt_ = 0;
++    Schedule(kRequestDelay);
++  }
++}
++
++void SurfSyncService::Schedule(base::TimeDelta delay) {
++  if (shut_down_ || !history_)
++    return;
++  if (running_) {
++    rerun_ = true;
++    return;
++  }
++  const base::TimeTicks now = base::TimeTicks::Now();
++  base::TimeTicks at = std::max(now + delay, quiet_until_);
++  // Keep an earlier pending round; never push one later.
++  if (timer_.IsRunning() && timer_.desired_run_time() <= at)
++    return;
++  timer_.Start(FROM_HERE, at - now,
++               base::BindOnce(&SurfSyncService::StartRound,
++                              weak_factory_.GetWeakPtr()));
++  status_.Set("next_round_in_ms",
++              static_cast<double>((at - now).InMilliseconds()));
++  Publish();
++}
++
++void SurfSyncService::StartRound() {
++  if (shut_down_ || !history_)
++    return;
++  if (running_) {
++    rerun_ = true;  // A bind is running; run after it.
++    return;
++  }
++  if (account_actions_ > 0) {
++    round_gated_ = true;  // Runs when the account action finishes.
++    return;
++  }
++  if (epochs_->held.load()) {
++    // disable/sign_out closed capture; only a completed bind reopens it.
++    status_.Set("state", "suspended");
++    status_.Set("code", "account_action_pending");
++    status_.Remove("next_round_in_ms");
++    Publish();
++    return;
++  }
++  running_ = true;
++  rerun_ = false;
++  status_.Set("running", true);
++  status_.Remove("next_round_in_ms");
++  Publish();
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      // Blocks on helper replies and history hops, never on the UI thread.
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskPriority::BEST_EFFORT,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(&RunRoundOnWorker,
++                     base::SequencedTaskRunner::GetCurrentDefault(),
++                     weak_factory_.GetWeakPtr(), epochs_,
++                     epochs_->account.load()),
++      base::BindOnce(
++          [](base::WeakPtr<SurfSyncService> service,
++             sync_runner::Round round) {
++            if (service)
++              service->OnRoundDone(std::move(round.state),
++                                   std::move(round.code),
++                                   round.retry_after_ms,
++                                   std::move(round.report_json),
++                                   std::move(round.refresh));
++          },
++          weak_factory_.GetWeakPtr()));
++}
++
++void SurfSyncService::CallHelperOnUI(std::string request_json,
++                                     std::unique_ptr<Signaller> signaller) {
++  if (shut_down_)
++    return;  // Dropping the Signaller wakes the worker.
++  std::optional<base::DictValue> request =
++      base::JSONReader::ReadDict(request_json, base::JSON_PARSE_RFC);
++  if (!request) {
++    signaller->get().reply.error = "sync_request_invalid";
++    signaller->get().ran = true;
++    return;
++  }
++  RequestAccountAction(profile_, std::move(*request),
++                       base::BindOnce(&ReplyToWorker, std::move(signaller)),
++                       AccountActionOrigin::kService);
++}
++
++void SurfSyncService::RefreshOnUI(std::unique_ptr<Signaller> signaller) {
++  if (shut_down_)
++    return;  // Dropping the Signaller wakes the worker.
++  if (refresh_spent_) {
++    signaller->get().reply.error = "refresh_spent";
++    signaller->get().ran = true;
++    return;
++  }
++  // Checked now, at dispatch: the helper records the rotation as pending
++  // before its request, so a send that cannot arrive forces a sign-in. Only a
++  // known connection type counts; none and unknown defer.
++  if (!Online()) {
++    VLOG(1) << "Surf history sync: token renewal deferred (not online)";
++    // Recorded in this UI task, before the worker is released: a
++    // known-online notification that lands before OnRoundDone still sees it
++    // (and marks rerun_, which OnRoundDone turns into a round).
++    renewal_.Deferred();
++    signaller->get().reply.error = "refresh_deferred";
++    signaller->get().ran = true;
++    return;
++  }
++  // A new helper generation: binds requested before it are stale.
++  epochs_->refresh.fetch_add(1);
++  RequestAccountAction(
++      profile_, base::DictValue().Set("action", "refresh"),
++      base::BindOnce(&ReplyToWorker, std::move(signaller)),
++      AccountActionOrigin::kService);
++}
++
++void SurfSyncService::RunOnHistoryOnUI(const sync_runner::HistoryWork* work,
++                                       std::unique_ptr<Signaller> signaller) {
++  if (shut_down_ || !history_)
++    return;
++  history_->ScheduleDBTask(
++      FROM_HERE, std::make_unique<HopTask>(work, std::move(signaller)),
++      &tracker_);
++}
++
++bool SurfSyncService::Online() const {
++  auto* tracker = content::GetNetworkConnectionTracker();
++  auto type = net::NetworkChangeNotifier::CONNECTION_UNKNOWN;
++  // GetConnectionType answers false when the type is not known yet, and a
++  // synchronous answer may itself be CONNECTION_UNKNOWN: neither is online.
++  if (!tracker || !tracker->GetConnectionType(&type, base::DoNothing()))
++    return false;
++  return type != net::NetworkChangeNotifier::CONNECTION_NONE &&
++         type != net::NetworkChangeNotifier::CONNECTION_UNKNOWN;
++}
++
++void SurfSyncService::OnRoundDone(std::string state,
++                                  std::string code,
++                                  int64_t retry_after_ms,
++                                  std::string report_json,
++                                  std::string refresh) {
++  running_ = false;
++  if (refresh == "failed")
++    refresh_spent_ = true;  // Helper holds a pending rotation: sign-in only.
++  if (state == "synced")
++    refresh_spent_ = false;
++  // Stopped on the token, renewal not sent (network none or unknown at
++  // dispatch): the next known-online connection re-runs the round, which may
++  // then renew. The attempt is not spent. If a connection is already known
++  // here, re-run now rather than wait for a notification that may have come
++  // and gone while the round was returning.
++  const bool renew_now = renewal_.RoundDone(refresh == "deferred", Online());
++  ++rounds_;
++  state_ = state;
++  status_.Set("running", false);
++  status_.Set("rounds", rounds_);
++  status_.Set("state", state);
++  status_.Set("code", code);
++  status_.Set("last_round", base::TimeFormatAsIso8601(base::Time::Now()));
++  if (auto report = base::JSONReader::ReadDict(report_json,
++                                                  base::JSON_PARSE_RFC))
++    status_.Set("report", std::move(*report));
++
++  quiet_until_ = base::TimeTicks();
++  std::optional<base::TimeDelta> next;
++  if (state == "offline" || state == "retry") {
++    ++attempt_;
++    next = base::Milliseconds(sync_runner::Backoff(
++        attempt_, base::RandDouble(), state == "retry" ? retry_after_ms : -1));
++  } else {
++    attempt_ = 0;
++    if (state == "synced")
++      next = kSyncedPoll;
++    else if (state == "held")
++      next = kHeldRetry;
++    else if (state == "disabled" || state == "suspended")
++      next = kInactivePoll;
++    else if (state == "not_enrolled")
++      quiet_until_ = base::TimeTicks::Now() + kNotEnrolledQuiet;
++    // "stopped" waits for RequestSync, a local change or the next start;
++    // the code (reauthentication_required, upgrade_required,
++    // resync_required, ...) is surfaced through status() for the #9 UI.
++  }
++  if (renew_now) {
++    VLOG(1) << "Surf history sync: online at deferred completion, re-running";
++    next = next ? std::min(*next, kRequestDelay) : kRequestDelay;
++  }
++  if (rerun_ && state != "offline" && state != "retry")
++    next = next ? std::min(*next, kChangeDelay) : kChangeDelay;
++  rerun_ = false;
++  // State and code only: never the report, URLs, tokens or endpoints.
++  VLOG(1) << "Surf history sync round " << rounds_ << ": state=" << state
++          << " code=" << code << " refresh=" << refresh << " next_ms="
++          << (next ? next->InMilliseconds() : -1);
++  Publish();
++  if (next)
++    Schedule(*next);
++  StartBind();  // A bind requested during the round runs now.
++}
++
++void SurfSyncService::Publish() {
++  for (Observer& observer : observers_)
++    observer.OnSurfSyncStatusChanged(*this);
++}
++
++}  // namespace surf
+diff --git a/chrome/browser/surf/sync/surf_sync_service_factory.cc b/chrome/browser/surf/sync/surf_sync_service_factory.cc
+new file mode 100644
+index 0000000..cc2803b
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_service_factory.cc
+@@ -0,0 +1,52 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#include "chrome/browser/surf/sync/surf_sync_service_factory.h"
++
++#include "chrome/browser/history/history_service_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/surf/sync/surf_sync_service.h"
++#include "components/keyed_service/core/service_access_type.h"
++
++namespace surf {
++
++// static
++SurfSyncService* SurfSyncServiceFactory::GetForProfile(Profile* profile) {
++  return static_cast<SurfSyncService*>(
++      GetInstance()->GetServiceForBrowserContext(profile, /*create=*/true));
++}
++
++// static
++SurfSyncServiceFactory* SurfSyncServiceFactory::GetInstance() {
++  static base::NoDestructor<SurfSyncServiceFactory> instance;
++  return instance.get();
++}
++
++SurfSyncServiceFactory::SurfSyncServiceFactory()
++    : ProfileKeyedServiceFactory("SurfSyncService",
++                                 ProfileSelections::BuildForRegularProfile()) {
++  DependsOn(HistoryServiceFactory::GetInstance());
++}
++
++SurfSyncServiceFactory::~SurfSyncServiceFactory() = default;
++
++std::unique_ptr<KeyedService>
++SurfSyncServiceFactory::BuildServiceInstanceForBrowserContext(
++    content::BrowserContext* context) const {
++  Profile* profile = Profile::FromBrowserContext(context);
++  if (!profile || profile->IsOffTheRecord())
++    return nullptr;
++  history::HistoryService* history = HistoryServiceFactory::GetForProfile(
++      profile, ServiceAccessType::EXPLICIT_ACCESS);
++  if (!history)
++    return nullptr;
++  return std::make_unique<SurfSyncService>(profile, history);
++}
++
++bool SurfSyncServiceFactory::ServiceIsCreatedWithBrowserContext() const {
++  return true;
++}
++
++bool SurfSyncServiceFactory::ServiceIsNULLWhileTesting() const {
++  return true;
++}
++
++}  // namespace surf
+diff --git a/chrome/browser/surf/sync/surf_sync_service_factory.h b/chrome/browser/surf/sync/surf_sync_service_factory.h
+new file mode 100644
+index 0000000..b1fe708
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_service_factory.h
+@@ -0,0 +1,37 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#ifndef CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_FACTORY_H_
++#define CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_FACTORY_H_
++
++#include "base/no_destructor.h"
++#include "chrome/browser/profiles/profile_keyed_service_factory.h"
++
++class Profile;
++
++namespace surf {
++
++class SurfSyncService;
++
++// Regular profiles only; created with the profile so scheduling starts at
++// browser startup. Null while testing: unit tests never spawn the helper.
++class SurfSyncServiceFactory : public ProfileKeyedServiceFactory {
++ public:
++  static SurfSyncService* GetForProfile(Profile* profile);
++  static SurfSyncServiceFactory* GetInstance();
++
++  SurfSyncServiceFactory(const SurfSyncServiceFactory&) = delete;
++  SurfSyncServiceFactory& operator=(const SurfSyncServiceFactory&) = delete;
++
++ private:
++  friend base::NoDestructor<SurfSyncServiceFactory>;
++  SurfSyncServiceFactory();
++  ~SurfSyncServiceFactory() override;
++
++  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
++      content::BrowserContext* context) const override;
++  bool ServiceIsCreatedWithBrowserContext() const override;
++  bool ServiceIsNULLWhileTesting() const override;
++};
++
++}  // namespace surf
++
++#endif  // CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_FACTORY_H_
+diff --git a/chrome/browser/surf/sync/surf_sync_service.h b/chrome/browser/surf/sync/surf_sync_service.h
+new file mode 100644
+index 0000000..c28441b
+--- /dev/null
++++ b/chrome/browser/surf/sync/surf_sync_service.h
+@@ -0,0 +1,232 @@
++// Copyright 2026 Surf. SPDX-License-Identifier: BSD-3-Clause
++#ifndef CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_H_
++#define CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_H_
++
++#include <atomic>
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/ref_counted.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "base/scoped_observation.h"
++#include "base/task/cancelable_task_tracker.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/surf/account/surf_account_client.h"
++#include "chrome/browser/surf/sync/surf_sync_runner.h"
++#include "components/history/core/browser/history_service.h"
++#include "components/history/core/browser/history_service_observer.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "services/network/public/cpp/network_connection_tracker.h"
++
++class Profile;
++
++namespace surf {
++
++// Per-profile opt-in history sync (#44). One round at a time runs the
++// accepted portable client (//surf/native/sync) on a blocking worker:
++//  - helper actions go through RequestAccountAction (#9: the helper alone
++//    holds the token and endpoint; enrolment/opt-in, binding, suspension and
++//    Authorized("surf:sync") are enforced there and by the client);
++//  - History port calls run on the HistoryBackend sequence (#7 adapter).
++// Rounds start after local history changes (debounced), when the network
++// returns, and on a timer with the client's backoff. Off-the-record, guest
++// and system profiles never get this service.
++//
++// Ordering with account actions (#9 hook): every user-origin account action
++// except `status` is a mutation. When one starts (on UI, before the helper
++// runs) the service bumps its account epoch; while any is in flight no bind
++// or round starts. A round or bind captures the epoch when requested, and its
++// SetAuthority commit checks it on the History sequence immediately before
++// committing; if a round or bind was running when the mutation started, a
++// capture Suspend is posted to the History sequence after the bump, so it
++// lands behind any commit that passed the check. A bind reports ready only
++// if the epoch is unchanged on UI afterwards. `disable` and `sign_out` hold
++// capture closed (Suspend, no rounds) whatever their outcome: the helper
++// takes its stop marker only once it holds the profile lock, so a refused
++// (account_busy) disable has not changed consent and its still-enabled status
++// must not reopen capture. Only a successful BindAuthority (a completed
++// enable/sign-in/recovery in the account UI) or a restart reopens it.
++// Service-owned helper calls (status, sync_*, seal_*, open_history, refresh)
++// are kService origin: they run inside the serialized round, are never
++// announced, and so cannot invalidate or re-trigger the service itself. A
++// service refresh changes the helper generation and invalidates any bind
++// requested before it.
++class SurfSyncService : public KeyedService,
++                        public AccountActionObserver,
++                        public history::HistoryServiceObserver,
++                        public network::NetworkConnectionTracker::
++                            NetworkConnectionObserver {
++ public:
++  class Observer : public base::CheckedObserver {
++   public:
++    virtual void OnSurfSyncStatusChanged(const SurfSyncService& service) = 0;
++  };
++
++  SurfSyncService(Profile* profile, history::HistoryService* history);
++  SurfSyncService(const SurfSyncService&) = delete;
++  SurfSyncService& operator=(const SurfSyncService&) = delete;
++  ~SurfSyncService() override;
++
++  // Status for the account UI: {state, code, running, rounds, last_round,
++  // next_round_in_ms, report:{counts}}. No URLs, titles or credentials.
++  const base::DictValue& status() const { return status_; }
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++  // Explicit request (e.g. after the account UI enables sync): run soon,
++  // including after a stop.
++  void RequestSync();
++
++  // Binds this profile's history to the helper's current verified authority
++  // before the account UI reports a completed account action (#9 list:
++  // confirm_recovery, finish_pair, continue_recovery, finish_trust, sign_in,
++  // enable). `done` runs exactly once on the UI sequence, independent of any
++  // dialog's lifetime:
++  //  - bound=true only when a fresh helper `status` is ready and matches
++  //    `expected` exactly (account, stream, device, authority generation) and
++  //    that authority is committed on the History sequence. Every visit
++  //    committed after that is captured for sync; earlier `local` rows are
++  //    untouched. A round is then scheduled as RequestSync does.
++  //  - bound=false with a stable code otherwise: authority_changed (identity
++  //    or generation differs: no promotion), disabled, not_enrolled,
++  //    authority_refused, history_unavailable, refence_failed,
++  //    suspend_failed, client_error, a helper error code, account_changed
++  //    (a user account action started, or a service token renewal was sent,
++  //    after this call: the commit was refused or, if it had already
++  //    landed, suspended again), or sync_service_shutdown (also when the
++  //    service is gone before the bind runs). Capture is left disabled and this call schedules NO round; any
++  //    round already pending keeps its time. Retrying means calling
++  //    BindAuthority again.
++  // Binds run one at a time in call order and never overlap a round: a bind
++  // waits for a running round, and no round starts while a bind runs. Both
++  // wait while a user account action is in flight.
++  using BindCallback =
++      base::OnceCallback<void(bool bound, const std::string& code)>;
++  void BindAuthority(const sync_runner::ExpectedAuthority& expected,
++                     BindCallback done);
++
++  // KeyedService:
++  void Shutdown() override;
++
++  // AccountActionObserver (#9 account client; UI sequence):
++  void OnAccountActionStarted(Profile* profile,
++                              const std::string& action) override;
++  void OnAccountActionFinished(Profile* profile,
++                               const std::string& action) override;
++
++  // history::HistoryServiceObserver:
++  void OnURLVisited(history::HistoryService* history_service,
++                    const history::VisitedURLInfo& info) override;
++  void OnURLsModified(history::HistoryService* history_service,
++                      const history::URLRows& changed_urls) override;
++  void OnHistoryDeletions(history::HistoryService* history_service,
++                          const history::DeletionInfo& deletion_info) override;
++  void HistoryServiceBeingDeleted(
++      history::HistoryService* history_service) override;
++
++  // network::NetworkConnectionTracker::NetworkConnectionObserver:
++  void OnConnectionChanged(
++      net::NetworkChangeNotifier::ConnectionType type) override;
++
++  // Worker -> UI hops (public for the bound tasks; UI sequence only).
++  struct Rendezvous;
++  class Signaller;
++  void CallHelperOnUI(std::string request_json,
++                      std::unique_ptr<Signaller> signaller);
++  void RunOnHistoryOnUI(const sync_runner::HistoryWork* work,
++                        std::unique_ptr<Signaller> signaller);
++  // A round's one token renewal, gated when it is dispatched: answers
++  // refresh_spent or refresh_deferred (network not known online: none or
++  // unknown) without sending anything.
++  void RefreshOnUI(std::unique_ptr<Signaller> signaller);
++
++  // Read on the History sequence by SetAuthority's commit check.
++  struct Epochs : public base::RefCountedThreadSafe<Epochs> {
++    Epochs();
++    std::atomic<uint64_t> account{0};  // User-origin mutations started.
++    std::atomic<uint64_t> refresh{0};  // Service refreshes sent.
++    std::atomic<bool> held{false};     // disable/sign_out: capture closed.
++
++   private:
++    friend class base::RefCountedThreadSafe<Epochs>;
++    ~Epochs();
++  };
++
++ private:
++  struct PendingBind {
++    PendingBind(sync_runner::ExpectedAuthority expected,
++                BindCallback done,
++                uint64_t account_epoch,
++                uint64_t refresh_epoch);
++    PendingBind(PendingBind&&);
++    PendingBind& operator=(PendingBind&&);
++    ~PendingBind();
++    sync_runner::ExpectedAuthority expected;
++    BindCallback done;
++    uint64_t account_epoch = 0;
++    uint64_t refresh_epoch = 0;
++  };
++
++  void Schedule(base::TimeDelta delay);
++  void StartRound();
++  void StartBind();
++  void OnBindDone(PendingBind bind, bool bound, std::string code);
++  // Posts a capture Suspend to the History sequence (FIFO behind any commit
++  // already queued or running there).
++  void PostSuspend();
++  void OnRoundDone(std::string state,
++                   std::string code,
++                   int64_t retry_after_ms,
++                   std::string report_json,
++                   std::string refresh);
++  bool Online() const;
++  void Publish();
++
++  raw_ptr<Profile> profile_;
++  raw_ptr<history::HistoryService> history_;
++  base::ScopedObservation<history::HistoryService,
++                          history::HistoryServiceObserver>
++      history_observation_{this};
++  bool network_observed_ = false;
++  bool shut_down_ = false;
++
++  base::OneShotTimer timer_;
++  bool running_ = false;
++  bool rerun_ = false;
++  int attempt_ = 0;     // Consecutive offline/retry rounds.
++  int rounds_ = 0;
++  std::string state_;   // Last round state; empty before the first.
++  base::TimeTicks quiet_until_;  // Change-triggered rounds wait until then.
++  // Token renewal (#9): at most one helper `refresh` per episode. Spent by a
++  // failed attempt until a successful bind (fresh sign-in) or synced round;
++  // deferred while offline so a reconnect can renew without a sign-in.
++  bool refresh_spent_ = false;
++  sync_runner::RenewalDeferral renewal_;
++
++  scoped_refptr<Epochs> epochs_;
++  int account_actions_ = 0;   // User-origin mutations in flight.
++  bool round_gated_ = false;  // A round came due while one was in flight.
++  bool reconcile_ = false;    // A mutation overlapped a running round/bind.
++  bool account_observed_ = false;
++
++  // Binds waiting for the current round or bind, in call order.
++  std::vector<PendingBind> binds_;
++
++  base::DictValue status_;
++  base::ObserverList<Observer> observers_;
++  base::CancelableTaskTracker tracker_;
++  base::WeakPtrFactory<SurfSyncService> weak_factory_{this};
++};
++
++}  // namespace surf
++
++#endif  // CHROME_BROWSER_SURF_SYNC_SURF_SYNC_SERVICE_H_

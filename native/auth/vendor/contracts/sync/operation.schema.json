@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:surf:sync:operation:1",
+  "title": "Surf v1 signed client operation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "account_id", "stream_id", "device_id", "op_id", "collection", "generation", "kind", "entity_id", "schema", "base_seq", "envelope", "signature"],
+  "$defs": {
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$"},
+    "entity": {"type": "string", "pattern": "^[1-9][0-9]{0,18}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+  },
+  "properties": {
+    "protocol": {"const": 1},
+    "account_id": {"$ref": "#/$defs/uuid"},
+    "stream_id": {"$ref": "#/$defs/uuid"},
+    "device_id": {"$ref": "#/$defs/uuid"},
+    "op_id": {"$ref": "#/$defs/uuid"},
+    "collection": {"type": "string", "pattern": "^[a-z][a-z0-9]*\\.[a-z][a-z0-9]*$", "maxLength": 64},
+    "generation": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+    "kind": {"enum": ["create", "replace", "delete", "clear"]},
+    "entity_id": {"anyOf": [{"$ref": "#/$defs/entity"}, {"type": "null"}]},
+    "schema": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535},
+    "base_seq": {"anyOf": [{"$ref": "#/$defs/decimal"}, {"type": "null"}]},
+    "envelope": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "additionalProperties": false,
+          "required": ["suite", "key_version", "nonce", "ciphertext"],
+          "properties": {
+            "suite": {"const": "A256GCM"},
+            "key_version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+            "nonce": {"type": "string", "pattern": "^[A-Za-z0-9_-]{16}$"},
+            "ciphertext": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "minLength": 22, "maxLength": 65536}
+          }
+        }
+      ]
+    },
+    "signature": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"enum": ["create", "replace"]}}},
+      "then": {"properties": {"entity_id": {"$ref": "#/$defs/entity"}, "schema": {"type": "integer"}, "base_seq": {"$ref": "#/$defs/decimal"}, "envelope": {"type": "object"}}},
+      "else": {"properties": {"schema": {"type": "null"}, "base_seq": {"type": "null"}, "envelope": {"type": "null"}}}},
+    {"if": {"properties": {"kind": {"const": "create"}}}, "then": {"properties": {"base_seq": {"const": "0"}}}},
+    {"if": {"properties": {"kind": {"const": "clear"}}}, "then": {"properties": {"entity_id": {"type": "null"}}}, "else": {"properties": {"entity_id": {"$ref": "#/$defs/entity"}}}}
+  ]
+}

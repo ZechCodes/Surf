@@ -18,7 +18,8 @@ fixture = json.loads((args.fixture_dir / 'manifest.json').read_text()) if args.f
 if fixture and fixture['revision'] != PIN['revision']:
     raise SystemExit('Fixture revision differs from selected pin')
 patches = sorted((ROOT / 'patches/chromium').glob('*.patch'))
-files = sorted({line[6:] for patch in patches for line in patch.read_text().splitlines() if line.startswith('+++ b/')})
+# Added native files are supplied by the patch, not fetched as upstream blobs.
+files = sorted({line[6:] for patch in patches for line in patch.read_text().splitlines() if line.startswith('--- a/')})
 with tempfile.TemporaryDirectory(prefix='surf-patch-check-') as d:
     dest = Path(d)
     subprocess.run(['git', 'init', '-q', d], check=True)
