@@ -1,0 +1,2272 @@
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -20,16 +20,16 @@
+ namespace tabs {
+ 
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+-  registry->RegisterBooleanPref(prefs::kTabSearchPinnedToTabstrip, true);
+-  registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
+-  registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
++  registry->RegisterBooleanPref(prefs::kTabSearchPinnedToTabstrip, false);
++  registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, false);
++  registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, false);
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
+-  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
++  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
+   registry->RegisterBooleanPref(
+       prefs::kVerticalTabsExpandOnHoverEnabled,
+       tabs::kVerticalTabsExpandOnHoverDefaultEnabled.Get());
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
+-  registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, false);
++  registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, true);
+   registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth,
+                                 kVerticalTabStripDefaultUncollapsedWidth);
+ }
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+@@ -7,12 +7,12 @@
+ 
+ namespace tabs {
+ 
+-inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
++inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 272;
+ 
+ // Per-window state for the vertical tab strip.
+ struct VerticalTabStripState {
+   // Whether the vertical tab strip is collapsed.
+-  bool collapsed = false;
++  bool collapsed = true;
+   // The width of the vertical tab strip when it is not collapsed.
+   int uncollapsed_width = kVerticalTabStripDefaultUncollapsedWidth;
+ };
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
+@@ -80,10 +80,10 @@
+   }
+ 
+   if (restored_state_collapsed.has_value()) {
+-    SetCollapsed(restored_state_collapsed.value());
++    SetCollapsed(true);
+   }
+   if (restored_state_uncollapsed_width.has_value()) {
+-    SetUncollapsedWidth(restored_state_uncollapsed_width.value());
++    SetUncollapsedWidth(kVerticalTabStripDefaultUncollapsedWidth);
+   }
+ 
+   UpdateCollapseActionItem();
+@@ -179,7 +179,7 @@
+ }
+ 
+ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
+-  return is_vertical_tabs_enabled_;
++  return true;  // Surf has one native vertical tab model.
+ }
+ 
+ void VerticalTabStripStateController::SetVerticalTabsEnabled(bool enabled) {
+@@ -243,7 +243,7 @@
+ }
+ 
+ bool VerticalTabStripStateController::IsExpandOnHoverEnabled() const {
+-  return is_expand_on_hover_enabled_;
++  return true;
+ }
+ 
+ void VerticalTabStripStateController::SetExpandOnHoverEnabled(bool enabled) {
+diff --git a/chrome/browser/ui/tabs/features.cc b/chrome/browser/ui/tabs/features.cc
+--- a/chrome/browser/ui/tabs/features.cc
++++ b/chrome/browser/ui/tabs/features.cc
+@@ -45,7 +45,7 @@
+                    kVerticalTabsExpandOnHoverDelay,
+                    &kVerticalTabsExpandOnHover,
+                    "expand_on_hover_delay",
+-                   base::Milliseconds(350));
++                   base::Milliseconds(120));
+ BASE_FEATURE_PARAM(base::TimeDelta,
+                    kVerticalTabsExpandOnHoverClickDelay,
+                    &kVerticalTabsExpandOnHover,
+@@ -56,7 +56,7 @@
+                    kVerticalTabsExpandOnHoverUseVelocityHeuristic,
+                    &kVerticalTabsExpandOnHover,
+                    "expand_on_hover_use_velocity_heuristic",
+-                   true);
++                   false);
+ BASE_FEATURE_PARAM(base::TimeDelta,
+                    kVerticalTabsExpandOnHoverVelocityHeuristicDelay,
+                    &kVerticalTabsExpandOnHover,
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -138,6 +138,13 @@
+     return tab_strip_view() ? tab_strip_view()->GetTabsSeparator() : nullptr;
+   }
+ 
++  // Surf keeps the 56-DIP layout reservation even for click/focus expansion.
++  void ToggleSurfTabs();
++  void FocusSurfTabs();
++  void FocusSurfTabAt(int index);
++  bool SetPaneFocusAndFocusDefault() override;
++  void DismissSurfTabs(bool return_focus);
++
+   bool is_expanded_on_hover() const { return is_expanded_on_hover_; }
+   ShadowFrameView* shadow_frame() { return shadow_frame_; }
+   int uncollapsed_width() const {
+@@ -187,6 +194,7 @@
+ 
+     // ui::EventHandler:
+     void OnMouseEvent(ui::MouseEvent* event) override;
++    void OnKeyEvent(ui::KeyEvent* event) override;
+ 
+    private:
+     raw_ptr<VerticalTabStripRegionView> region_view_;
+@@ -196,6 +204,10 @@
+   friend class VerticalTabStripExpandOnHoverLock;
+ 
+   void HandleMouseExited();
++  bool IsSurfPointerOverThisWindow() const;
++  bool surf_click_open_ = false;
++  bool surf_root_handler_installed_ = false;
++  base::OneShotTimer surf_exit_timer_;
+ 
+   void OnTabStripViewSet() override;
+   void OnTabStripViewWillClear() override;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -6,6 +6,8 @@
+ 
+ #include <algorithm>
+ #include <optional>
++#include <string>
++#include <string_view>
+ 
+ #include "base/callback_list.h"
+ #include "base/functional/bind.h"
+@@ -19,6 +21,15 @@
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+ #include "chrome/browser/ui/browser_actions.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "ui/aura/window.h"
++#include "ui/wm/core/coordinate_conversion.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/views/surf/surf_account_dialog.h"
++#include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
++#include "ui/views/layout/flex_layout_view.h"
++#include "components/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -63,6 +74,7 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/display/screen.h"
+ #include "ui/events/event.h"
++#include "ui/gfx/animation/animation.h"
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+@@ -79,6 +91,25 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
++// Responsive label changes must not replace the action/status AX name.
++class SurfFooterButton final : public TabStripFlatEdgeButton {
++  METADATA_HEADER(SurfFooterButton, TabStripFlatEdgeButton)
++ public:
++  explicit SurfFooterButton(const std::u16string& accessible_name)
++      : accessible_name_(accessible_name) {}
++
++  void SetText(std::u16string_view text) override {
++    TabStripFlatEdgeButton::SetText(text);
++    GetViewAccessibility().SetName(accessible_name_);
++  }
++
++ private:
++  const std::u16string accessible_name_;
++};
++
++BEGIN_METADATA(SurfFooterButton)
++END_METADATA
++
+ constexpr int kResizeAreaWidth = 5;
+ constexpr int kCollapsedResizeAreaWidth = 2;
+ constexpr int kKeyboardResizeWidth = 50;
+@@ -145,12 +176,14 @@
+       AddChildView(std::make_unique<VerticalTabStripBottomContainer>(
+           state_controller_, root_action_item, browser_view->browser(),
+           base::BindRepeating(
+-              &VerticalTabStripRegionView::RecordNewTabButtonPressed,
+-              base::Unretained(this))));
++              [](VerticalTabStripRegionView* rail) {
++                rail->DismissSurfTabs(false);
++                rail->RecordNewTabButtonPressed();
++              }, base::Unretained(this))));
+   bottom_button_container_->SetProperty(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
+-                               views::MaximumFlexSizeRule::kUnbounded));
++                               views::MaximumFlexSizeRule::kPreferred));
+   bottom_button_container_->SetProperty(
+       views::kMarginsKey,
+       gfx::Insets::TLBR(
+@@ -158,11 +191,59 @@
+               LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
+           region_horizontal_padding, 0, region_horizontal_padding));
+ 
++  auto* footer = AddChildView(std::make_unique<views::FlexLayoutView>());
++  footer->SetOrientation(views::LayoutOrientation::kVertical);
++  footer->SetCrossAxisAlignment(views::LayoutAlignment::kStretch);
++  footer->SetProperty(views::kMarginsKey,
++                      gfx::Insets::VH(0, region_horizontal_padding));
++  auto add_footer_button = [&](const std::u16string& label,
++                               const gfx::VectorIcon& icon,
++                               base::RepeatingClosure callback,
++                               const std::u16string& accessible_name = {}) {
++    const auto& name = accessible_name.empty() ? label : accessible_name;
++    auto button = std::make_unique<SurfFooterButton>(name);
++    button->SetLabelText(label);
++    button->SetShouldShowLabel(true);
++    button->SetTooltipText(label);
++    button->GetViewAccessibility().SetName(name);
++    button->SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
++    button->SetIconSize(16);
++    button->SetInsets(gfx::Insets::VH(8, 8));
++    button->UpdateIcon(ui::ImageModel::FromVectorIcon(icon));
++    button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
++    button->SetCallback(base::BindRepeating(
++        [](views::View* trigger, base::RepeatingClosure action) {
++          trigger->RequestFocus();
++          action.Run();
++        }, base::Unretained(button.get()), std::move(callback)));
++    return footer->AddChildView(std::move(button));
++  };
++  add_footer_button(l10n_util::GetStringUTF16(IDS_SURF_HISTORY), vector_icons::kHistoryIcon,
++      base::BindRepeating([](VerticalTabStripRegionView* rail) {
++        chrome::FocusWebContentsPane(rail->browser_view()->browser());
++        rail->DismissSurfTabs(false);
++        chrome::ShowHistory(rail->browser_view()->browser());
++      }, base::Unretained(this)));
++  const bool is_private = browser_view->browser()->GetProfile()->IsOffTheRecord();
++  const auto account_name = l10n_util::GetStringUTF16(
++      is_private ? IDS_SURF_ACCOUNT_PRIVATE : IDS_SURF_ACCOUNT_LOCAL_ONLY);
++  auto* account_button = add_footer_button(
++      l10n_util::GetStringUTF16(is_private ? IDS_SURF_PRIVATE_NOT_SAVED
++                                         : IDS_SURF_LOCAL_ONLY),
++      vector_icons::kAccountCircleIcon,
++      base::BindRepeating([](VerticalTabStripRegionView* rail) {
++        surf::ShowAccountDialog(rail->browser_view()->browser());
++      }, base::Unretained(this)), account_name);
++  account_button->GetViewAccessibility().SetName(account_name);
++  account_button->SetTooltipText(account_name);
++  account_button->SetEnabled(!is_private);
++
+   gemini_button_ = AddChildView(std::make_unique<views::View>());
+ 
+   resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
+   resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+-  resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
++  resize_area_->SetFocusBehavior(views::View::FocusBehavior::NEVER);
++  resize_area_->SetVisible(false);
+   views::FocusRing::Install(resize_area_);
+   resize_area_->GetViewAccessibility().SetName(
+       l10n_util::GetStringUTF16(IDS_VERTICAL_RESIZE_AREA));
+@@ -179,6 +260,8 @@
+   SetProperty(views::kElementIdentifierKey, kTabStripRegionElementId);
+ 
+   GetViewAccessibility().SetRole(ax::mojom::Role::kTabList);
++  GetViewAccessibility().SetIsVertical(true);
++  GetViewAccessibility().SetName(l10n_util::GetStringUTF16(IDS_SURF_TABS));
+ 
+   SetBackground(std::make_unique<CustomCornersBackground>(
+       *this, *browser_view,
+@@ -199,6 +282,11 @@
+ }
+ 
+ VerticalTabStripRegionView::~VerticalTabStripRegionView() {
++  if (surf_root_handler_installed_ && GetWidget()) {
++    if (auto* window = GetWidget()->GetNativeWindow()) {
++      window->RemovePreTargetHandler(&click_handler_);
++    }
++  }
+   for (const auto& lock : hover_locks_) {
+     lock->ClearRegionViewOnDestruction();
+   }
+@@ -360,12 +448,20 @@
+             view->UpdateExpandOnHoverState();
+           },
+           base::Unretained(this)));
++  GetWidget()->GetNativeWindow()->AddPreTargetHandler(&click_handler_);
++  surf_root_handler_installed_ = true;
+   if (GetFocusManager()) {
+     GetFocusManager()->AddFocusChangeListener(&focus_listener_);
+   }
+ }
+ 
+ void VerticalTabStripRegionView::RemovedFromWidget() {
++  if (surf_root_handler_installed_) {
++    if (auto* window = GetWidget()->GetNativeWindow()) {
++      window->RemovePreTargetHandler(&click_handler_);
++    }
++    surf_root_handler_installed_ = false;
++  }
+   if (GetFocusManager()) {
+     GetFocusManager()->RemoveFocusChangeListener(&focus_listener_);
+   }
+@@ -459,6 +555,12 @@
+ }
+ 
+ void VerticalTabStripRegionView::OnMouseEntered(const ui::MouseEvent& event) {
++  // Views can synthesize an entry for layout changes in another window.
++  // Data-device drag updates are separate and do not imply pointer focus.
++  if (!IsSurfPointerOverThisWindow()) {
++    return;
++  }
++  surf_exit_timer_.Stop();
+   if (mouse_exit_timer_.IsRunning()) {
+     mouse_exit_timer_.Stop();
+     return;
+@@ -467,6 +569,12 @@
+ }
+ 
+ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
++  // Views can synthesize an entry for layout changes in another window.
++  // Data-device drag updates are separate and do not imply pointer focus.
++  if (!IsSurfPointerOverThisWindow()) {
++    return;
++  }
++  surf_exit_timer_.Stop();
+   if (mouse_exit_timer_.IsRunning()) {
+     mouse_exit_timer_.Stop();
+   }
+@@ -491,7 +599,11 @@
+     return;
+   }
+ #endif
+-  UpdateExpandOnHoverState(false);
++  suppress_expand_on_hover_ = false;
++  surf_exit_timer_.Start(
++      FROM_HERE, base::Milliseconds(240),
++      base::BindOnce(&VerticalTabStripRegionView::UpdateExpandOnHoverState,
++                     base::Unretained(this), std::optional<bool>(false)));
+ }
+ 
+ std::unique_ptr<ExpandOnHoverLock>
+@@ -513,7 +625,11 @@
+ void VerticalTabStripRegionView::HandleDragExited() {
+   SetLinkDropArrow(std::nullopt);
+   link_drag_lock_.reset();
+-  UpdateExpandOnHoverState(false);
++  suppress_expand_on_hover_ = false;
++  surf_exit_timer_.Start(
++      FROM_HERE, base::Milliseconds(240),
++      base::BindOnce(&VerticalTabStripRegionView::UpdateExpandOnHoverState,
++                     base::Unretained(this), std::optional<bool>(false)));
+ }
+ 
+ gfx::Point VerticalTabStripRegionView::GetLinkDropArrowPosition(
+@@ -659,28 +775,71 @@
+ }
+ 
+ void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
+-  target_collapse_state_.collapsed = collapse;
+-  if (collapse) {
+-    suppress_expand_on_hover_ = IsCollapseButtonHovered();
+-    ResetExpandOnHoverTimers();
++  // The upstream toggle requests a docked expansion. Surf's click path uses
++  // the existing floating animation, keeping the page reservation unchanged.
++  if (tab_strip_view()) {
++    ToggleSurfTabs();
++  }
++}
++
++void VerticalTabStripRegionView::ToggleSurfTabs() {
++  if (surf_click_open_) {
++    DismissSurfTabs(true);
+   } else {
++    surf_click_open_ = true;
+     suppress_expand_on_hover_ = false;
+-  }
+-  // Do not trigger the animation before tab_strip_view() is set, as the region
+-  // view only subscribes to animation updates once tab_strip_view() has been
+-  // attached. target_collapse_state_ is still set so that when
+-  // SetTabStripView() is eventually called, the region view and all child
+-  // views initialize directly in the target collapse state.
+-  if (!tab_strip_view()) {
+-    return;
+-  }
+-  const auto motion =
+-      collapse ? TabStripAnimations::kCollapse : TabStripAnimations::kExpand;
+-  BrowserAnimationController::From(browser_view()->browser())
+-      ->Start(TabStripAnimations::kVerticalTabStrip, motion);
+-}
+-
+-
++    surf_exit_timer_.Stop();
++    AnimateExpandOnHover(true);
++  }
++}
++
++bool VerticalTabStripRegionView::SetPaneFocusAndFocusDefault() {
++  FocusSurfTabs();
++  return true;
++}
++
++void VerticalTabStripRegionView::FocusSurfTabs() {
++  if (pane_has_focus()) {
++    RemovePaneFocus();
++  }
++  suppress_expand_on_hover_ = false;
++  surf_exit_timer_.Stop();
++  AnimateExpandOnHover(true);
++  GetFocusManager()->SetFocusedView(GetDefaultFocusableChild());
++}
++
++void VerticalTabStripRegionView::FocusSurfTabAt(int index) {
++  FocusSurfTabs();
++  if (tab_strip_model()->empty()) {
++    return;
++  }
++  if (auto* tab = GetTabViewAt(std::clamp(index, 0,
++                                         tab_strip_model()->count() - 1))) {
++    GetFocusManager()->SetFocusedView(tab);
++    tab->ScrollViewToVisible();
++  }
++}
++
++bool VerticalTabStripRegionView::IsSurfPointerOverThisWindow() const {
++  return GetWidget() && display::Screen::Get()->IsWindowUnderCursor(
++                            GetWidget()->GetNativeWindow());
++}
++
++void VerticalTabStripRegionView::DismissSurfTabs(bool return_focus) {
++  if (pane_has_focus()) {
++    RemovePaneFocus();
++  }
++  surf_click_open_ = false;
++  // Suppress only while the pointer remains inside the dismissed surface.
++  // An outside click has already delivered the exit event.
++  suppress_expand_on_hover_ = IsSurfPointerOverThisWindow() &&
++      GetBoundsInScreen().Contains(display::Screen::Get()->GetCursorScreenPoint());
++  surf_exit_timer_.Stop();
++  AnimateExpandOnHover(false);
++  if (return_focus) {
++    top_button_container_->GetCollapseButton()->RequestFocus();
++  }
++}
+ 
+ VerticalTabStripRegionView::RegionViewFocusListener::RegionViewFocusListener(
+     VerticalTabStripRegionView* region_view)
+@@ -701,11 +860,84 @@
+ 
+ void VerticalTabStripRegionView::ClickEventHandler::OnMouseEvent(
+     ui::MouseEvent* event) {
+-  if (event->type() == ui::EventType::kMousePressed &&
+-      region_view_->state_controller_->IsExpandOnHoverEnabled() &&
++  gfx::Point point = event->location();
++  auto* target = static_cast<aura::Window*>(event->target());
++  if (!target) {
++    return;
++  }
++  wm::ConvertPointToScreen(target, &point);
++  // Layout can synthesize a Views entry while another Wayland window owns
++  // the pointer. Observe the actual owned-window motion too, so returning to
++  // that rail does not depend on a second parent-view entry notification.
++  // OnMouseMoved retains dismissal suppression until the pointer exits.
++  if ((event->type() == ui::EventType::kMouseEntered ||
++       event->type() == ui::EventType::kMouseMoved) &&
++      region_view_->GetBoundsInScreen().Contains(point) &&
++      region_view_->IsSurfPointerOverThisWindow()) {
++    region_view_->OnMouseMoved(*event);
++  }
++  if (event->type() != ui::EventType::kMousePressed ||
+       !region_view_->is_expanded_on_hover()) {
+-    region_view_->RestartExpandOnHoverTimer(
+-        tabs::kVerticalTabsExpandOnHoverClickDelay.Get());
++    return;
++  }
++  if (!region_view_->GetBoundsInScreen().Contains(point)) {
++    // Observe only: the original event must still reach the target (including
++    // a renderer). Clear rail focus before hiding any close controls.
++    if (region_view_->Contains(
++            region_view_->GetFocusManager()->GetFocusedView())) {
++      chrome::FocusWebContentsPane(region_view_->browser_view()->browser());
++    }
++    region_view_->DismissSurfTabs(false);
++  }
++}
++
++void VerticalTabStripRegionView::ClickEventHandler::OnKeyEvent(
++    ui::KeyEvent* event) {
++  if (event->type() != ui::EventType::kKeyPressed) {
++    return;
++  }
++  if (event->key_code() == ui::VKEY_T && event->IsControlDown() &&
++      !event->IsShiftDown() && !event->IsAltDown()) {
++    region_view_->DismissSurfTabs(false);
++  }
++  if (event->key_code() == ui::VKEY_TAB && region_view_->pane_has_focus()) {
++    region_view_->RemovePaneFocus();
++  }
++  if (!event->IsControlDown() && !event->IsAltDown() &&
++      !event->IsShiftDown()) {
++    auto focused = region_view_->GetFocusedTabIndex();
++    if (focused && (event->key_code() == ui::VKEY_UP ||
++                    event->key_code() == ui::VKEY_DOWN ||
++                    event->key_code() == ui::VKEY_HOME ||
++                    event->key_code() == ui::VKEY_END)) {
++      const int count = region_view_->tab_strip_model()->count();
++      int next = *focused;
++      switch (event->key_code()) {
++        case ui::VKEY_UP: next = std::max(0, next - 1); break;
++        case ui::VKEY_DOWN: next = std::min(count - 1, next + 1); break;
++        case ui::VKEY_HOME: next = 0; break;
++        case ui::VKEY_END: next = count - 1; break;
++        default: break;
++      }
++      if (auto* tab = region_view_->GetTabViewAt(next)) {
++        region_view_->GetFocusManager()->SetFocusedView(tab);
++        tab->ScrollViewToVisible();
++      }
++      event->StopPropagation();
++      return;
++    }
++  }
++  if (event->key_code() == ui::VKEY_L && event->IsControlDown() &&
++      event->IsShiftDown() && !event->IsAltDown()) {
++    region_view_->FocusSurfTabs();
++    event->StopPropagation();
++  } else if (event->key_code() == ui::VKEY_ESCAPE &&
++             region_view_->is_expanded_on_hover() &&
++             (region_view_->surf_click_open_ ||
++              region_view_->Contains(
++                  region_view_->GetFocusManager()->GetFocusedView()))) {
++    region_view_->DismissSurfTabs(true);
++    event->StopPropagation();
+   }
+ }
+ 
+@@ -713,7 +945,7 @@
+   tab_strip_view()->SetProperty(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+-                               views::MaximumFlexSizeRule::kPreferred));
++                               views::MaximumFlexSizeRule::kUnbounded));
+   tab_strip_view()->SetProperty(
+       views::kMarginsKey,
+       gfx::Insets::VH(
+@@ -742,7 +974,7 @@
+ 
+   std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
+   CHECK(separator_index.has_value());
+-  ReorderChildView(tab_strip_view(), separator_index.value() + 1);
++  ReorderChildView(tab_strip_view(), *GetIndexOf(bottom_button_container_) + 1);
+ 
+   OnCollapseStateChanged(state_controller_->GetCollapseState());
+ }
+@@ -809,7 +1041,7 @@
+ }
+ 
+ bool VerticalTabStripRegionView::IsCollapseButtonHovered() const {
+-  return SafeInvoke(top_button_container_.get())
++  return IsSurfPointerOverThisWindow() && SafeInvoke(top_button_container_.get())
+       .Then(&VerticalTabStripTopContainer::GetCollapseButton)
+       .Then(&views::View::IsMouseHovered)
+       .value_or(false);
+@@ -845,9 +1077,6 @@
+     return;
+   }
+ 
+-  if (suppress_expand_on_hover_ && !IsCollapseButtonHovered()) {
+-    suppress_expand_on_hover_ = false;
+-  }
+ 
+   // If the force collapse lock is held, collapse the tab strip.
+   if (force_collapse_lock_count_ > 0) {
+@@ -882,11 +1111,20 @@
+     return;
+   }
+ 
++  const bool focused = GetFocusManager() &&
++      Contains(GetFocusManager()->GetFocusedView()) &&
++      GetFocusManager()->GetFocusedView() !=
++          top_button_container_->GetCollapseButton();
++  if (surf_click_open_ || focused) {
++    if (!is_expanded_on_hover_) {
++      AnimateExpandOnHover(true);
++    }
++    return;
++  }
+   const bool should_expand =
+       !suppress_expand_on_hover_ &&
+       state_controller_->IsExpandOnHoverEnabled() &&
+-      (hovered.value_or(IsMouseHovered()) ||
+-       (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView())));
++      hovered.value_or(IsSurfPointerOverThisWindow() && IsMouseHovered());
+ 
+   if (!should_expand) {
+     if (is_expanded_on_hover_ && keep_current_state_lock_count_ == 0) {
+@@ -919,9 +1157,7 @@
+         base::BindOnce(&VerticalTabStripRegionView::AnimateExpandOnHover,
+                        base::Unretained(this),
+                        /*expand=*/true));
+-    if (tabs::IsExpandOnHoverClickDelayEnabled()) {
+-      AddPreTargetHandler(&click_handler_);
+-    }
++
+   }
+ }
+ 
+@@ -939,7 +1175,7 @@
+ void VerticalTabStripRegionView::OnMouseVelocityHeuristicInterval() {
+   const bool should_expand =
+       state_controller_->IsExpandOnHoverEnabled() &&
+-      (IsMouseHovered() ||
++      ((IsSurfPointerOverThisWindow() && IsMouseHovered()) ||
+        (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView())));
+ 
+   if (!should_expand || is_expanded_on_hover_) {
+@@ -1011,9 +1247,7 @@
+   if (expand_on_hover_timer_.IsRunning()) {
+     expand_on_hover_timer_.Stop();
+ 
+-    if (tabs::IsExpandOnHoverClickDelayEnabled()) {
+-      RemovePreTargetHandler(&click_handler_);
+-    }
++
+   }
+ 
+   if (tabs::kVerticalTabsExpandOnHoverUseVelocityHeuristic.Get()) {
+@@ -1043,10 +1277,16 @@
+         base::UserMetricsAction("VerticalTabs_ExpandOnHover_Hide"));
+   }
+ 
+-  BrowserAnimationController::From(browser_view()->browser())
+-      ->Start(TabStripAnimations::kVerticalTabStrip,
+-              expand ? TabStripAnimations::kExpandOnHover
+-                     : TabStripAnimations::kCollapseOnHover);
++  auto* controller = BrowserAnimationController::From(browser_view()->browser());
++  const auto motion = expand ? TabStripAnimations::kExpandOnHover
++                             : TabStripAnimations::kCollapseOnHover;
++  if (gfx::Animation::PrefersReducedMotion()) {
++    // Keep the normal hover/grace delays, but do not animate geometry or opacity.
++    // Reset publishes the final values and the standard ended notification.
++    controller->Reset(TabStripAnimations::kVerticalTabStrip, motion);
++  } else {
++    controller->Start(TabStripAnimations::kVerticalTabStrip, motion);
++  }
+ }
+ 
+ void VerticalTabStripRegionView::RegisterExpandOnHoverLock(
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -804,6 +804,8 @@
+         last_vertical_tab_strip_width_ = vertical_tab_strip_width;
+       }
+ 
++      vertical_tab_strip_width = std::min(
++          vertical_tab_strip_width, params.visual_client_area.width() - 16);
+       vertical_tab_strip_bounds =
+           gfx::Rect(params.visual_client_area.x(),
+                     params.visual_client_area.y() +
+diff --git a/chrome/browser/defaults.cc b/chrome/browser/defaults.cc
+--- a/chrome/browser/defaults.cc
++++ b/chrome/browser/defaults.cc
+@@ -36,6 +36,6 @@
+ const bool kScrollEventChangesTab = false;
+ #endif
+ 
+-bool bookmarks_enabled = true;
++bool bookmarks_enabled = false;
+ 
+ }  // namespace browser_defaults
+diff --git a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+--- a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+@@ -188,7 +188,7 @@
+ 
+ void BookmarkBarController::UpdateBookmarkBarState(StateChangeReason reason) {
+   BookmarkBar::State state =
+-      ShouldShowBookmarkBar() ? BookmarkBar::SHOW : BookmarkBar::HIDDEN;
++      BookmarkBar::HIDDEN;
+ 
+   if (state == bookmark_bar_state_) {
+     return;
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -632,6 +632,20 @@
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
++  // Surf omits bookmark UI without deleting Chromium's underlying APIs.
++  switch (id) {
++    case IDC_BOOKMARK_THIS_TAB:
++    case IDC_BOOKMARK_ALL_TABS:
++    case IDC_SHOW_BOOKMARK_BAR:
++    case IDC_SHOW_BOOKMARK_MANAGER:
++    case IDC_SHOW_BOOKMARK_SIDE_PANEL:
++    case IDC_FOCUS_BOOKMARKS:
++    case IDC_IMPORT_SETTINGS:
++    case IDC_TOGGLE_VERTICAL_TABS:
++      return false;
++    default:
++      break;
++  }
+   return command_updater_->IsCommandEnabled(id);
+ }
+ 
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -60,9 +60,6 @@
+     {ui::VKEY_ESCAPE, ui::EF_NONE, IDC_CLOSE_FIND_OR_STOP},
+ 
+ #if !BUILDFLAG(IS_MAC)
+-    {ui::VKEY_D, ui::EF_PLATFORM_ACCELERATOR, IDC_BOOKMARK_THIS_TAB},
+-    {ui::VKEY_D, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+-     IDC_BOOKMARK_ALL_TABS},
+     {ui::VKEY_W, ui::EF_PLATFORM_ACCELERATOR, IDC_CLOSE_TAB},
+     {ui::VKEY_W, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_CLOSE_WINDOW},
+@@ -130,10 +127,7 @@
+     {ui::VKEY_NUMPAD7, ui::EF_ALT_DOWN, IDC_SELECT_TAB_6},
+     {ui::VKEY_8, ui::EF_ALT_DOWN, IDC_SELECT_TAB_7},
+     {ui::VKEY_NUMPAD8, ui::EF_ALT_DOWN, IDC_SELECT_TAB_7},
+-    {ui::VKEY_BROWSER_FAVORITES, ui::EF_NONE, IDC_SHOW_BOOKMARK_BAR},
+ #endif  // BUILDFLAG(IS_LINUX)
+-    {ui::VKEY_B, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+-     IDC_SHOW_BOOKMARK_BAR},
+     {ui::VKEY_OEM_MINUS, ui::EF_PLATFORM_ACCELERATOR, IDC_ZOOM_MINUS},
+     {ui::VKEY_SUBTRACT, ui::EF_PLATFORM_ACCELERATOR, IDC_ZOOM_MINUS},
+     {ui::VKEY_0, ui::EF_PLATFORM_ACCELERATOR, IDC_ZOOM_NORMAL},
+@@ -204,7 +198,6 @@
+     {ui::VKEY_OEM_2, ui::EF_CONTROL_DOWN, IDC_HELP_PAGE_VIA_KEYBOARD},
+     {ui::VKEY_OEM_2, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN,
+      IDC_HELP_PAGE_VIA_KEYBOARD},
+-    {ui::VKEY_BROWSER_FAVORITES, ui::EF_NONE, IDC_SHOW_BOOKMARK_MANAGER},
+     {ui::VKEY_BROWSER_STOP, ui::EF_NONE, IDC_STOP},
+     // On Chrome OS, Search + Esc is used to call out task manager.
+     {ui::VKEY_ESCAPE, ui::EF_COMMAND_DOWN, IDC_TASK_MANAGER_SHORTCUT},
+@@ -238,7 +231,6 @@
+ #if BUILDFLAG(ENABLE_PRINTING)
+     {ui::VKEY_P, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN, IDC_BASIC_PRINT},
+ #endif  // ENABLE_PRINTING
+-    {ui::VKEY_B, ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN, IDC_FOCUS_BOOKMARKS},
+     {ui::VKEY_A, ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN,
+      IDC_FOCUS_INACTIVE_POPUP_FOR_ACCESSIBILITY},
+     {ui::VKEY_D, ui::EF_ALT_DOWN, IDC_FOCUS_LOCATION},
+@@ -252,8 +244,6 @@
+     {ui::VKEY_HOME, ui::EF_ALT_DOWN, IDC_HOME},
+     {ui::VKEY_E, ui::EF_ALT_DOWN, IDC_SHOW_APP_MENU},
+     {ui::VKEY_F, ui::EF_ALT_DOWN, IDC_SHOW_APP_MENU},
+-    {ui::VKEY_O, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN,
+-     IDC_SHOW_BOOKMARK_MANAGER},
+     {ui::VKEY_J, ui::EF_CONTROL_DOWN, IDC_SHOW_DOWNLOADS},
+     {ui::VKEY_H, ui::EF_CONTROL_DOWN, IDC_SHOW_HISTORY},
+ #if !BUILDFLAG(IS_CHROMEOS)
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -1061,26 +1061,6 @@
+       this, IDC_NAME_WINDOW, IDS_NAME_WINDOW,
+       features::IsRoundedIconsEnabled() ? kWebAssetIcon : kNameWindowOldIcon);
+ 
+-  if (auto* controller = tabs::VerticalTabStripStateController::From(browser)) {
+-    if (controller->ShouldDisplayVerticalTabs()) {
+-      AddItemWithStringIdAndVectorIcon(
+-          this, IDC_TOGGLE_VERTICAL_TABS, IDS_SWITCH_TO_HORIZONTAL_TAB,
+-          features::IsRoundedIconsEnabled() ? kToolbarIcon : kToolbarOldIcon);
+-    } else {
+-      AddItemWithStringIdAndVectorIcon(
+-          this, IDC_TOGGLE_VERTICAL_TABS, IDS_SWITCH_TO_VERTICAL_TAB,
+-          base::i18n::IsRTL() ? features::IsRoundedIconsEnabled()
+-                                    ? kDockToLeftIcon
+-                                    : kDockToRightOldIcon
+-          : features::IsRoundedIconsEnabled() ? kDockToRightIcon
+-                                              : kDockToLeftOldIcon);
+-      const user_education::DisplayNewBadge show_badge =
+-          UserEducationService::MaybeShowNewBadge(browser->GetProfile(),
+-                                                  tabs::kVerticalTabsNewBadge);
+-      SetIsNewFeatureAt(GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
+-                        show_badge, ui::NewBadgeType::kNew);
+-    }
+-  }
+ 
+   if (CustomizeChromePageHandler::IsSupported(
+           NtpCustomBackgroundServiceFactory::GetForProfile(
+@@ -2166,33 +2146,6 @@
+       features::IsRoundedIconsEnabled() ? kDownloadIcon : kDownloadMenuOldIcon);
+   SetElementIdentifierAt(GetIndexOfCommandId(IDC_SHOW_DOWNLOADS).value(),
+                          kDownloadsMenuItem);
+-  if (!browser_->GetProfile()->IsGuestSession()) {
+-    bookmark_sub_menu_model_ =
+-        std::make_unique<BookmarkSubMenuModel>(this, browser_);
+-
+-    AddSubMenuWithStringIdAndVectorIcon(
+-        this, kBookmarksMenuPlaceholder, IDS_BOOKMARKS_AND_LISTS_MENU,
+-        bookmark_sub_menu_model_.get(),
+-        features::IsRoundedIconsEnabled() ? kStarIcon
+-                                          : kBookmarksListsMenuOldIcon);
+-    SetElementIdentifierAt(
+-        GetIndexOfCommandId(kBookmarksMenuPlaceholder).value(),
+-        kBookmarksMenuItem);
+-  }
+-
+-  if (browser_->GetProfile()->IsRegularProfile()) {
+-    auto saved_tab_groups_model = std::make_unique<ui::SimpleMenuModel>(this);
+-    sub_menus_.push_back(std::move(saved_tab_groups_model));
+-    AddSubMenuWithStringIdAndVectorIcon(
+-        this, kSavedTabGroupsMenuPlaceholder, IDS_SAVED_TAB_GROUPS_MENU,
+-        sub_menus_.back().get(),
+-        features::IsRoundedIconsEnabled() ? kGridViewIcon
+-                                          : kSavedTabGroupBarEverythingOldIcon);
+-    SetElementIdentifierAt(
+-        GetIndexOfCommandId(kSavedTabGroupsMenuPlaceholder).value(),
+-        kTabGroupsMenuItem);
+-  }
+-
+   // Extensions sub menu.
+   if (ArePromotionsEnabled() &&
+       base::FeatureList::IsEnabled(features::kExtensionsCollapseMainMenu) &&
+diff --git a/components/omnibox/browser/autocomplete_controller.cc b/components/omnibox/browser/autocomplete_controller.cc
+--- a/components/omnibox/browser/autocomplete_controller.cc
++++ b/components/omnibox/browser/autocomplete_controller.cc
+@@ -1388,6 +1388,7 @@
+ }
+ 
+ void AutocompleteController::InitializeSyncProviders(int provider_types) {
++  provider_types &= ~AutocompleteProvider::TYPE_BOOKMARK;
+   if (provider_types & AutocompleteProvider::TYPE_BOOKMARK) {
+     auto bookmark_provider =
+         base::MakeRefCounted<BookmarkProvider>(provider_client_.get());
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/surf_tab_close.h"
++#include "chrome/browser/ui/unload_controller.h"
++#include "base/supports_user_data.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -121,6 +124,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
+@@ -408,6 +412,8 @@
+       browser->GetTabStripModel()->selection_model().size();
+   RecordTabCloseCount(selected_tabs_count);
+ 
++  surf::PrepareLastTabClose(browser,
++      browser->GetTabStripModel()->GetActiveWebContents());
+   browser->GetTabStripModel()->CloseSelectedTabs();
+ }
+ 
+@@ -582,9 +588,15 @@
+ }
+ 
+ bool IsTabSelectable(
++    BrowserWindowInterface* browser,
+     TabStripModel* model,
+     tabs::TabInterface* tab,
+     const std::optional<tab_groups::TabGroupId>& focused_group) {
++  auto* vertical = tabs::VerticalTabStripStateController::From(browser);
++  if (vertical && vertical->ShouldDisplayVerticalTabs()) {
++    // Collapse/focus metadata belongs to the model, not the flat rail order.
++    return true;
++  }
+   // Do not select the tab if it is in a collapsed group.
+   if (tab->GetGroup().has_value() &&
+       model->IsGroupCollapsed(tab->GetGroup().value())) {
+@@ -1388,7 +1400,7 @@
+ 
+   if (WindowFeatureController::From(browser)->SupportsWindowFeature(
+           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
+-    return *AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
++    return *AddAndReturnTabAt(browser, GURL(), browser->GetTabStripModel()->active_index() + 1, /*foreground=*/true,
+                               std::nullopt, /*pinned=*/false, window_action);
+   }
+ 
+@@ -1591,7 +1603,7 @@
+       model->GetFocusedGroup();
+   int visible_count = 0;
+   for (tabs::TabInterface* tab : *model) {
+-    if (!IsTabSelectable(model, tab, focused_group)) {
++    if (!IsTabSelectable(browser, model, tab, focused_group)) {
+       continue;
+     }
+ 
+@@ -1610,7 +1622,7 @@
+   std::optional<tab_groups::TabGroupId> focused_group =
+       model->GetFocusedGroup();
+   for (tabs::TabInterface* tab : base::Reversed(*model)) {
+-    if (!IsTabSelectable(model, tab, focused_group)) {
++    if (!IsTabSelectable(browser, model, tab, focused_group)) {
+       continue;
+     }
+ 
+@@ -2587,14 +2599,11 @@
+ }
+ 
+ void ToggleCollapseVerticalTabs(BrowserWindowInterface* browser) {
+-  tabs::VerticalTabStripStateController* controller =
+-      tabs::VerticalTabStripStateController::From(browser);
+-  if (!controller) {
+-    return;
+-  }
+-  bool collapse = controller->GetCollapseState() ==
+-                  tabs::VerticalTabStripCollapseState::kExpanded;
+-  controller->RequestCollapse(collapse);
++  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser)) {
++    if (auto* rail = view->vertical_tab_strip_region_view()) {
++      rail->FocusSurfTabs();
++    }
++  }
+ }
+ 
+ bool CanCloseFind(BrowserWindowInterface* browser) {
+@@ -3064,3 +3073,38 @@
+ }
+ 
+ }  // namespace chrome
++
++namespace surf {
++namespace {
++const char kPendingLastTabClose[] = "surf_pending_last_tab_close";
++class PendingLastTabClose : public base::SupportsUserData::Data {};
++}
++void PrepareLastTabClose(BrowserWindowInterface* browser,
++                         content::WebContents* contents) {
++  auto* model = browser->GetTabStripModel();
++  if (!contents || model->count() != 1 ||
++      model->GetIndexOfWebContents(contents) != 0 ||
++      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return;
++  }
++  if (contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
++    contents->SetUserData(&kPendingLastTabClose,
++                         std::make_unique<PendingLastTabClose>());
++    return;
++  }
++  chrome::AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/false);
++}
++void CompleteLastTabClose(BrowserWindowInterface* browser,
++                          content::WebContents* contents, bool proceed) {
++  if (!contents->GetUserData(&kPendingLastTabClose)) {
++    return;
++  }
++  contents->RemoveUserData(&kPendingLastTabClose);
++  auto* model = browser->GetTabStripModel();
++  if (proceed && model->count() == 1 &&
++      model->GetIndexOfWebContents(contents) == 0 &&
++      !UnloadController::From(browser)->is_attempting_to_close_browser()) {
++    chrome::AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/false);
++  }
++}
++}  // namespace surf
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -6,18 +6,23 @@
+ 
+ #include <optional>
+ #include <string>
++#include <utility>
+ 
+ #include "base/functional/callback_helpers.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
+ #include "base/time/time.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/ui/unload_controller.h"
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
+@@ -78,6 +83,7 @@
+ #include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/events/types/event_type.h"
+ #include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -545,9 +551,33 @@
+ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+   CHECK(collection_node_);
+ 
+-  if (event.key_code() == ui::VKEY_RETURN && !selected_) {
++  if (orientation_ == TabStripOrientation::kVertical) {
++    auto* controller = collection_node_->GetController();
++    if (event.key_code() == ui::VKEY_DELETE) {
++      controller->CloseTab(GetTabInterface(), CloseTabSource::kFromNonUIEvent);
++      return true;
++    }
++    if (event.IsAltDown() && event.IsShiftDown()) {
++      if (event.key_code() == ui::VKEY_UP) {
++        controller->ShiftTabPrevious(GetTabInterface());
++        return true;
++      }
++      if (event.key_code() == ui::VKEY_DOWN) {
++        controller->ShiftTabNext(GetTabInterface());
++        return true;
++      }
++    }
++  }
++  if ((event.key_code() == ui::VKEY_RETURN ||
++       event.key_code() == ui::VKEY_SPACE) && !selected_) {
+     collection_node_->GetController()->SelectTab(GetTabInterface(),
+                                                  GetGestureDetail(event));
++    if (orientation_ == TabStripOrientation::kVertical) {
++      if (auto* view = BrowserView::GetBrowserViewForBrowser(
++              GetTabInterface()->GetBrowserWindowInterface())) {
++        view->vertical_tab_strip_region_view()->FocusSurfTabs();
++      }
++    }
+     return true;
+   }
+ 
+@@ -587,6 +617,12 @@
+   if (event.key_code() == ui::VKEY_SPACE && !selected_) {
+     collection_node_->GetController()->SelectTab(GetTabInterface(),
+                                                  GetGestureDetail(event));
++    if (orientation_ == TabStripOrientation::kVertical) {
++      if (auto* view = BrowserView::GetBrowserViewForBrowser(
++              GetTabInterface()->GetBrowserWindowInterface())) {
++        view->vertical_tab_strip_region_view()->FocusSurfTabs();
++      }
++    }
+     return true;
+   }
+   return false;
+@@ -647,6 +683,13 @@
+              !(event.IsShiftDown() || shift_pressed_on_mouse_down_) &&
+              !IsSelectionModifierDown(event)) {
+     controller->SelectTab(GetTabInterface(), GetGestureDetail(event));
++    if (orientation_ == TabStripOrientation::kVertical) {
++      auto* browser = GetTabInterface()->GetBrowserWindowInterface();
++      if (auto* view = BrowserView::GetBrowserViewForBrowser(browser)) {
++        view->vertical_tab_strip_region_view()->DismissSurfTabs(false);
++        chrome::FocusWebContentsPane(view->browser());
++      }
++    }
+   }
+   // Cancel the initialized drag (noop if not started). This is considered
+   // a cancel because the drag handler assumes mouse capture when the drag
+@@ -786,6 +829,11 @@
+   }
+ 
+   tab_styling()->PaintTab(canvas);
++  if (orientation_ == TabStripOrientation::kVertical && selected_) {
++    // Selection remains visible independently of the keyboard focus ring.
++    canvas->FillRect(gfx::Rect(0, height() / 2 - 8, 3, 16),
++                     tab_styling()->CalculateTargetColors().foreground_color);
++  }
+ 
+   views::View::OnPaint(canvas);
+ }
+@@ -980,8 +1028,43 @@
+   return views::BubbleAnchor(this);
+ }
+ 
++void TabView::OnSurfGroupVisualsChanged() {
++  UpdateAccessibleName();
++}
++
++void TabView::OnSurfTabWillBeRemoved(int index) {
++  if (orientation_ == TabStripOrientation::kVertical && GetFocusManager() &&
++      Contains(GetFocusManager()->GetFocusedView())) {
++    surf_removal_focus_index_ = index;
++  }
++}
++
+ void TabView::ResetCollectionNode() {
+   CHECK(collection_node_);
++  const auto removal_index = std::exchange(surf_removal_focus_index_, std::nullopt);
++  // Focus must leave the row while its collection/controller is still valid.
++  // Reapply row focus after the removal transaction has selected its successor.
++  if (orientation_ == TabStripOrientation::kVertical && GetFocusManager() &&
++      Contains(GetFocusManager()->GetFocusedView())) {
++    auto* view = GetWidget() ? BrowserView::GetBrowserViewForNativeWindow(
++                                  GetWidget()->GetNativeWindow()) : nullptr;
++    auto weak_view = view ? view->GetAsWeakPtr() : base::WeakPtr<BrowserView>();
++    GetFocusManager()->ClearFocus();
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserView> browser_view,
++                                   std::optional<int> visual_index) {
++          if (browser_view && browser_view->GetWidget() &&
++              !UnloadController::From(browser_view->browser())
++                   ->is_attempting_to_close_browser()) {
++            auto* rail = browser_view->vertical_tab_strip_region_view();
++            if (visual_index) {
++              rail->FocusSurfTabAt(*visual_index);
++            } else {
++              rail->FocusSurfTabs();
++            }
++          }
++        }, weak_view, removal_index));
++  }
+ 
+   // Fetch the hover card controller before we clear `collection_node_`.
+   TabHoverCardController* const hover_card_controller =
+@@ -1021,6 +1104,8 @@
+ 
+   std::u16string name =
+       tabs::GetAccessibleTabLabel(GetTabInterface(), /*is_for_tab=*/true);
++  close_button_->GetViewAccessibility().SetName(
++      l10n_util::GetStringFUTF16(IDS_ACCNAME_CLOSE_TAB, name));
+   if (!name.empty()) {
+     GetViewAccessibility().SetName(name);
+   } else {
+@@ -1057,6 +1142,12 @@
+   CHECK(index != TabStripModel::kNoTab);
+ 
+   active_ = tab_strip_model->IsTabInForeground(index);
++  if (orientation_ == TabStripOrientation::kVertical) {
++    // Multi-selection is separate from the one sequential keyboard tab stop.
++    SetFocusBehavior(tab_strip_model->active_index() == index
++                         ? FocusBehavior::ALWAYS
++                         : FocusBehavior::ACCESSIBLE_ONLY);
++  }
+   split_ = tab->IsSplit();
+   pinned_ = tab->IsPinned();
+ 
+@@ -1333,7 +1424,9 @@
+ 
+ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+                               int hover_card_update_type) {
+-  CHECK(collection_node_);
++  if (!collection_node_) {
++    return;
++  }
+ 
+   if (TabHoverCardController* hover_card_controller =
+           collection_node_->GetController()->GetHoverCardController()) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -181,7 +181,7 @@
+         (TabView().close_button_ && TabView().close_button_->HasFocus());
+     if (width <
+         TabView().UncollapsedMinWidth() - kUncollapsedMinWidthThreshold) {
+-      return TabView().active_ && hovered_or_focused;
++      return false;
+     }
+ 
+     return TabView().active_ || hovered_or_focused;
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -274,6 +274,10 @@
+   // browsers even if it is not the active TabStrip. Prefer to use
+   // VerticalTabsBrowserTestMixin or VerticalTabsInteractiveTestMixin to be
+   // automatically placed into VerticalTabs mode.
++  VerticalTabStripRegionView* vertical_tab_strip_region_view() const {
++    return vertical_tab_strip_region_view_.get();
++  }
++
+   VerticalTabStripRegionView* vertical_tab_strip_region_view_for_testing()
+       const {
+     return vertical_tab_strip_region_view_.get();
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -148,7 +148,7 @@
+     case LayoutConstant::kVerticalTabCornerRadius:
+       return 8;
+     case LayoutConstant::kVerticalTabHeight:
+-      return 30;
++      return 36;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+       return 32;
+     case LayoutConstant::kVerticalTabMinWidth:
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
+ #include "chrome/browser/ui/views/tabs/vertical/top_container_button.h"
+ #include "chrome/grit/generated_resources.h"
++#include "ui/base/accelerators/accelerator.h"
+ #include "components/feature_engagement/public/feature_constants.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -47,7 +48,13 @@
+   SetLayoutManager(std::make_unique<views::DelegatingLayoutManager>(this));
+ 
+   collapse_button_ = AddChildButtonFor(kActionToggleCollapseVertical);
+-  collapse_button_->set_context_menu_controller(this);
++  collapse_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
++  collapse_button_->SetTooltipText(l10n_util::GetStringFUTF16(
++      IDS_SURF_TABS_TOOLTIP,
++      ui::Accelerator(ui::VKEY_L, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)
++          .GetShortcutText()));
++  collapse_button_->GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_SURF_TABS));
+   collapse_button_->SetProperty(views::kElementIdentifierKey,
+                                 kVerticalTabStripCollapseButtonElementId);
+ 
+diff --git a/chrome/browser/ui/browser_tab_strip_model_delegate.cc b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+--- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
++++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/browser_tab_strip_model_delegate.h"
++#include "chrome/browser/ui/surf_tab_close.h"
+ 
+ #include <stddef.h>
+ 
+@@ -468,7 +469,8 @@
+ 
+   // Only consider pausing the close operation if this is the last remaining
+   // tab (since otherwise closing it won't close the browser window).
+-  if (model->count() <= 1) {
++  if (model->count() <= 1 &&
++      browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
+     // Closing this tab will close the current window. See if the browser wants
+     // to prompt the user before the browser is allowed to close.
+     const UnloadController::WarnBeforeClosingResult result =
+@@ -523,7 +525,8 @@
+         if (tab->GetGroup().has_value()) {
+           base::RecordAction(base::UserMetricsAction("CloseGroupedTab"));
+ 
+-          if (model->count() == 1) {
++          if (model->count() == 1 &&
++              browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
+             // Prevent the browser from closing when the last grouped tab is
+             // closed from the browser by adding a new tab.
+             chrome::NewTab(browser, NewTabTypes::kNoUserAction);
+@@ -534,6 +537,7 @@
+           }
+         }
+ 
++        surf::PrepareLastTabClose(browser, web_contents.get());
+         model->CloseWebContents(web_contents.get(),
+                                 TabCloseTypes::CLOSE_USER_GESTURE |
+                                     TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+diff --git a/components/sessions/core/tab_restore_service_helper.h b/components/sessions/core/tab_restore_service_helper.h
+--- a/components/sessions/core/tab_restore_service_helper.h
++++ b/components/sessions/core/tab_restore_service_helper.h
+@@ -66,7 +66,7 @@
+   };
+ 
+   // Max number of entries we'll keep around.
+-  static const int kMaxEntries = 25;
++  static const int kMaxEntries = 20;
+ 
+   // Creates a new TabRestoreServiceHelper and provides an object that provides
+   // the current time. The TabRestoreServiceHelper does not take ownership of
+diff --git a/chrome/browser/prefs/session_startup_pref.cc b/chrome/browser/prefs/session_startup_pref.cc
+--- a/chrome/browser/prefs/session_startup_pref.cc
++++ b/chrome/browser/prefs/session_startup_pref.cc
+@@ -71,7 +71,7 @@
+     return SessionStartupPref::LAST;
+   }
+ #endif
+-  return SessionStartupPref::DEFAULT;
++  return SessionStartupPref::LAST;
+ #endif
+ }
+ 
+@@ -175,7 +175,7 @@
+     case kPrefValueLastAndURLs:
+       return SessionStartupPref::LAST_AND_URLS;
+     default:
+-      return SessionStartupPref::DEFAULT;
++      return SessionStartupPref::LAST;
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -100,6 +100,25 @@
+     BuildForWebApp(index);
+   } else {
+     Build(index);
++    AddItem(TabStripModel::CommandSurfMoveUp,
++            l10n_util::GetStringUTF16(IDS_SURF_MOVE_TAB_UP));
++    AddItem(TabStripModel::CommandSurfMoveDown,
++            l10n_util::GetStringUTF16(IDS_SURF_MOVE_TAB_DOWN));
++    // Surf defers grouping/pinning UI; the model and extension APIs remain.
++    for (int command : {TabStripModel::CommandAddToExistingGroup,
++                        TabStripModel::CommandAddToNewGroup,
++                        TabStripModel::CommandRemoveFromGroup,
++                        TabStripModel::CommandToggleFocusGroup,
++                        TabStripModel::CommandTogglePinned,
++                        TabStripModel::CommandToggleVertical,
++                        TabStripModel::CommandAddToReadLater,
++                        TabStripModel::CommandCloseOtherTabs,
++                        TabStripModel::CommandCloseAllTabs,
++                        TabStripModel::CommandCloseTabsToRight}) {
++      if (auto item = GetIndexOfCommandId(command)) {
++        RemoveItemAt(*item);
++      }
++    }
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -341,6 +341,9 @@
+ }
+ 
+ void TabGroupView::UpdateChildVisibilityForCollapseState(bool collapsed) {
++  if (orientation_ == TabStripOrientation::kVertical) {
++    collapsed = false;
++  }
+   // Collection node may not exist at this point during browser shutdown.
+   if (!collection_node_) {
+     return;
+@@ -352,6 +355,9 @@
+ }
+ 
+ bool TabGroupView::IsCollapsed() const {
++  if (orientation_ == TabStripOrientation::kVertical) {
++    return false;  // Flat rendering only; do not change model membership/state.
++  }
+   return tab_group_visual_data_.is_collapsed();
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
+@@ -26,10 +26,6 @@
+ 
+ namespace {
+ constexpr int kTabVerticalPadding = 2;
+-constexpr int kGroupLineWidth = 2;
+-constexpr int kGroupLineCollapsedLeadingPadding = 6;
+-constexpr int kGroupHeaderHeight = 26;
+-constexpr int kGroupHeaderVerticalMargin = 4;
+ }  // namespace
+ 
+ TabGroupViewLayout::TabGroupViewLayout(TabStripOrientation orientation)
+@@ -65,121 +61,32 @@
+ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
+     const TabGroupView* tab_group_view,
+     const views::SizeBounds& size_bounds) const {
+-  views::ProposedLayout layouts;
+-  int width = 0;
+-  int height = kGroupHeaderVerticalMargin;
+-  auto tab_strip_collapse_state = tab_group_view->GetTabStripCollapseState();
+-
+-  gfx::Rect header_bounds;
+-  gfx::Rect group_line_bounds;
+-  group_line_bounds.set_width(kGroupLineWidth);
+-
+-  // If the tab strip is collapsed then the group line should appear on the
+-  // leading side of all grouped tabs and the header.
+-  if (tab_strip_collapse_state !=
+-      tabs::VerticalTabStripCollapseState::kExpanded) {
+-    group_line_bounds.set_x(kGroupLineCollapsedLeadingPadding);
+-    group_line_bounds.set_y(height);
+-    header_bounds.set_x(
+-        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding));
+-  }
+-
+-  header_bounds.set_y(height);
+-  header_bounds.set_height(kGroupHeaderHeight);
+-  // If width is bounded, the group header should respect the width constraints
+-  // and take up the available width excluding trailing horizontal padding.
+-  if (size_bounds.width().is_bounded()) {
+-    header_bounds.set_width(size_bounds.width().value() - header_bounds.x());
+-  }
+-
+-  layouts.child_layouts.emplace_back(
+-      tab_group_view->group_header_.get(),
+-      tab_group_view->group_header_->GetVisible(), header_bounds);
+-
+-  height +=
+-      header_bounds.height() + kGroupHeaderVerticalMargin + kTabVerticalPadding;
+-  width = std::max(width, header_bounds.width());
+-
+-  // If the tab strip is not collapsed then the group line is below and left
+-  // aligned with the header.
+-  if (tab_strip_collapse_state ==
+-      tabs::VerticalTabStripCollapseState::kExpanded) {
+-    group_line_bounds.set_x(
+-        (TabGroupView::kTabLeadingPadding - kGroupLineWidth) / 2);
+-    group_line_bounds.set_y(height);
+-  }
+-
+-  const auto children =
+-      tab_group_view->collection_node_
+-          ? tab_group_view->collection_node_->GetDirectChildren()
+-          : TabCollectionNode::ChildViews();
+-
+-  const bool is_focused = tab_group_view->IsGroupFocused();
+-
+-  // Layout children in order. Children will have their preferred height and
+-  // fill available width.
++  // Keep the collection (and therefore group identity) but render a flat list.
++  views::ProposedLayout layout;
++  layout.child_layouts.emplace_back(tab_group_view->group_header_.get(), false,
++                                   gfx::Rect());
++  if (tab_group_view->group_line_) {
++    layout.child_layouts.emplace_back(tab_group_view->group_line_.get(), false,
++                                     gfx::Rect());
++  }
++  const auto children = tab_group_view->collection_node_
++      ? tab_group_view->collection_node_->GetDirectChildren()
++      : TabCollectionNode::ChildViews();
++  int width = size_bounds.width().value_or(56);
++  int height = 0;
++  const int inset =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+   for (auto* child : children) {
+-    gfx::Rect bounds = gfx::Rect(child->GetPreferredSize(size_bounds));
+-
+-    auto drag_data = tab_group_view->GetVisualDataForDraggedView(*child);
+-    CHECK(!drag_data || !drag_data->should_hide);
+-    bounds.set_y(drag_data ? drag_data->offset.y() : height);
+-
+-    // If the tab strip is not collapsed and not focused then the groups tabs
+-    // should be inset.
+-    int child_x = 0;
+-    if (tab_strip_collapse_state !=
+-        tabs::VerticalTabStripCollapseState::kExpanded) {
+-      child_x =
+-          GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+-    } else if (!is_focused) {
+-      child_x = TabGroupView::kTabLeadingPadding;
+-    }
+-    bounds.set_x(child_x);
+-    // If width is bounded, child views should respect the width constraints
+-    // and take up the available width excluding trailing horizontal padding.
+-    if (size_bounds.width().is_bounded()) {
+-      bounds.set_width(size_bounds.width().value() - bounds.x());
+-    }
+-    layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
++    gfx::Rect bounds(child->GetPreferredSize(size_bounds));
++    auto drag = tab_group_view->GetVisualDataForDraggedView(*child);
++    bounds.set_x(inset);
++    bounds.set_y(drag ? drag->offset.y() : height);
++    bounds.set_width(std::max(0, width - inset));
++    layout.child_layouts.emplace_back(child, true, bounds);
+     height += bounds.height() + kTabVerticalPadding;
+-    width = std::max(width, bounds.width());
+-  }
+-  // Remove excess padding.
+-  height -= kTabVerticalPadding;
+-
+-  if (!children.empty()) {
+-    group_line_bounds.set_height(height - group_line_bounds.y());
+-  }
+-  const bool show_group_line =
+-      !tab_group_view->IsGroupFocused() && !tab_group_view->is_collapsed();
+-  if (tab_group_view->group_line_) {
+-    layouts.child_layouts.emplace_back(tab_group_view->group_line_.get(),
+-                                       show_group_line, group_line_bounds);
+-  }
+-
+-  // Add extra padding below the group if not collapsed.
+-  const bool is_group_collapsed = tab_group_view->IsCollapsed();
+-  if (!is_group_collapsed) {
+-    height += kTabVerticalPadding;
+-  }
+-
+-  // If the group is focused and we are handling a drag, we need to account for
+-  // the dragged views' bottom bound.
+-  int dragged_view_bottom = 0;
+-  if (tab_group_view->IsGroupFocused() && tab_group_view->IsHandlingDrag()) {
+-    dragged_view_bottom = tab_group_view->GetDraggingViewsBounds().bottom();
+-    if (size_bounds.height().is_bounded()) {
+-      dragged_view_bottom =
+-          std::min(dragged_view_bottom, size_bounds.height().value());
+-    }
+-  }
+-
+-  layouts.host_size = gfx::Size(
+-      width, is_group_collapsed
+-                 ? header_bounds.height() + (2 * kGroupHeaderVerticalMargin)
+-                 : std::max(height, dragged_view_bottom));
+-  return layouts;
++  }
++  layout.host_size = gfx::Size(width, height);
++  return layout;
+ }
+ 
+ views::ProposedLayout TabGroupViewLayout::CalculateHorizontalLayout(
+diff --git a/chrome/browser/resources/new_tab_page/new_tab_page.html b/chrome/browser/resources/new_tab_page/new_tab_page.html
+--- a/chrome/browser/resources/new_tab_page/new_tab_page.html
++++ b/chrome/browser/resources/new_tab_page/new_tab_page.html
+@@ -1,35 +1,15 @@
+ <!doctype html>
+-<html dir="$i18n{textdirection}" lang="$i18n{language}" $i18n{roundedIconsAttribute} $i18n{webuiRoundedIconsAttribute}>
+-  <head>
+-    <meta charset="utf-8">
+-    <title>$i18n{title}</title>
+-    <style>
+-      body {
+-        background: $i18n{backgroundColor};
+-        margin: 0;
+-      }
+-
+-      #backgroundImage {
+-        border: none;
+-        height: 100%;
+-        pointer-events: none;
+-        position: fixed;
+-        top: 0;
+-        visibility: hidden;
+-        width: 100%;
+-      }
+-
+-      [show-background-image] #backgroundImage {
+-        visibility: visible;
+-      }
+-    </style>
+-  </head>
+-  <body>
+-    <iframe id="backgroundImage" src="$i18nRaw{backgroundImageUrl}"></iframe>
+-    <ntp-app></ntp-app>
+-    <script type="module" src="new_tab_page.js"></script>
+-    <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+-    <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+-    <link rel="stylesheet" href="shared_vars.css">
+-  </body>
++<html dir="$i18n{textdirection}" lang="$i18n{language}">
++<head><meta charset="utf-8"><title>New tab</title>
++<link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
++<link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
++<style>
++  body { margin: 0; background: var(--color-new-tab-page-background, #f8faf7);
++    color: var(--color-new-tab-page-primary-foreground, #314438); }
++  main { max-width: 680px; margin: 18vh auto; padding: 32px; }
++  h1 { font-size: 36px; font-weight: 400; letter-spacing: -.04em; }
++  p { line-height: 1.6; } a { color: inherit; }
++</style></head>
++<body><main><h1>Surf</h1><p>Search or enter an address above.</p>
++<p><a href="chrome://history/">Open history</a></p></main></body>
+ </html>
+diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -123,27 +123,6 @@
+         ?hidden="${!this.showHr_(
+             this.pageVisibility_.homeButton, this.pageVisibility_.bookmarksBar)}">
+     </div>
+-    ${!this.ntpSimplificationBookmarksBarEnabled_ ? html`
+-      <settings-toggle-button id="showBookmarksBar"
+-          ?hidden="${!this.pageVisibility_.bookmarksBar}"
+-          pref-key="bookmark_bar.show_on_all_tabs"
+-          label="$i18n{showBookmarksBar}">
+-      </settings-toggle-button>
+-    ` : ''}
+-    ${this.ntpSimplificationBookmarksBarEnabled_ ? html`
+-      <div class="cr-row" ?hidden="${!this.pageVisibility_.bookmarksBar}">
+-        <div class="flex cr-padded-text" aria-hidden="true">
+-          $i18n{bookmarksBar}
+-        </div>
+-        <settings-dropdown-menu id="bookmarksBarVisibilityDropdown"
+-            label="$i18n{bookmarksBar}"
+-            pref-key="bookmark_bar.visibility_state"
+-            .menuOptions="${this.bookmarksBarOptions_}"
+-            @settings-control-change="${this.onBookmarksBarVisibilitySettingsControlChange_}">
+-        </settings-dropdown-menu>
+-      </div>
+-    ` : ''}
+-
+     <if expr="is_macosx">
+       ${this.showGlassEffectEnabled_ ? html`
+         <div class="cr-row hr">
+@@ -213,18 +192,6 @@
+         pref-key="tab_search.pinned_to_tabstrip"
+         label="$i18n{showTabSearchButton}"
+         @change="${this.onShowTabSearchButtonChange_}">
+-    </settings-toggle-button>
+-
+-    <settings-toggle-button class="hr" id="showSavedTabGroups"
+-        pref-key="bookmark_bar.show_tab_groups"
+-        label="$i18n{showTabGroupsInBookmarksBar}"
+-        ?hidden="${this.showOrganizerPanelEnabled_}">
+-    </settings-toggle-button>
+-
+-    <settings-toggle-button class="hr" id="autoPinNewTabGroups"
+-        pref-key="auto_pin_new_tab_groups"
+-        label="$i18n{autoPinNewTabGroups}"
+-        ?hidden="${this.showOrganizerPanelEnabled_}">
+     </settings-toggle-button>
+ 
+     ${this.showCtrlTabMru_ ? html`
+diff --git a/chrome/browser/resources/settings/people_page/people_page.html.ts b/chrome/browser/resources/settings/people_page/people_page.html.ts
+--- a/chrome/browser/resources/settings/people_page/people_page.html.ts
++++ b/chrome/browser/resources/settings/people_page/people_page.html.ts
+@@ -119,10 +119,7 @@
+           </cr-link-row>
+         ` : ''}
+ 
+-        <cr-link-row id="importDataDialogTrigger"
+-            label="$i18n{importTitle}"
+-            @click="${this.onImportDataClick_}">
+-        </cr-link-row>
++
+ 
+         ${this.isDasherlessProfile_ ? html`
+           <div id="sync-not-allowed" class="cr-row continuation">
+@@ -144,11 +141,6 @@
+       </settings-signout-dialog>
+     ` : ''}
+ 
+-    ${this.showImportDataDialog_ ? html`
+-      <settings-import-data-dialog
+-          @close="${this.onImportDataDialogClose_}">
+-      </settings-import-data-dialog>
+-    ` : ''}
+ </if>
+     <cr-toast duration="3000" id="toast">
+       <span>$i18n{syncSettingsSavedToast}</span>
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -597,7 +597,7 @@
+   if (!features::IsWebUIAvatarButtonEnabled()) {
+     avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
+     bool show_avatar_toolbar_button =
+-        AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
++        browser_->GetProfile()->IsOffTheRecord();
+     avatar_->SetVisible(show_avatar_toolbar_button);
+   }
+ 
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -40,6 +40,8 @@
+       new_tab_button->RegisterWillInvokeActionCallback(
+           record_new_tab_button_pressed);
+ 
++  new_tab_button->SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
++  new_tab_button->SetShouldShowLabel(true);
+   new_tab_button_ = AddChildView(std::move(new_tab_button));
+ 
+   OnCollapseStateChanged(state_controller->GetCollapseState());
+@@ -103,9 +105,7 @@
+                     : views::MaximumFlexSizeRule::kUnbounded,
+           false, views::MinimumFlexSizeRule::kPreferred));
+ 
+-  new_tab_button_->SetInsets(GetLayoutInsets(
+-      collapsed ? LayoutInset::VERTICAL_TAB_STRIP_BOTTOM_BUTTON_COLLAPSED
+-                : LayoutInset::VERTICAL_TAB_STRIP_BOTTOM_BUTTON_UNCOLLAPSED));
++  new_tab_button_->SetInsets(gfx::Insets::VH(8, 8));
+ }
+ 
+ BEGIN_METADATA(VerticalTabStripBottomContainer)
+diff --git a/chrome/browser/resources/settings/people_page/people_page.ts b/chrome/browser/resources/settings/people_page/people_page.ts
+--- a/chrome/browser/resources/settings/people_page/people_page.ts
++++ b/chrome/browser/resources/settings/people_page/people_page.ts
+@@ -53,7 +53,6 @@
+ export interface SettingsPeoplePageElement {
+   $: {
+     // <if expr="not is_chromeos">
+-    importDataDialogTrigger: HTMLElement,
+     // </if>
+     toast: CrToastElement,
+   };
+@@ -136,7 +135,6 @@
+ 
+       // <if expr="not is_chromeos">
+       shouldShowGoogleAccount_: {type: Boolean},
+-      showImportDataDialog_: {type: Boolean},
+       showSignoutDialog_: {type: Boolean},
+       // </if>
+     };
+@@ -161,7 +159,6 @@
+   // <if expr="not is_chromeos">
+   accessor storedAccounts: StoredAccount[]|null = null;
+   protected accessor shouldShowGoogleAccount_: boolean = false;
+-  protected accessor showImportDataDialog_: boolean = false;
+   protected accessor showSignoutDialog_: boolean = false;
+   // </if>
+ 
+@@ -221,8 +218,6 @@
+   override currentRouteChanged(newRoute: Route, oldRoute?: Route) {
+     super.currentRouteChanged(newRoute, oldRoute);
+ 
+-    this.showImportDataDialog_ =
+-        Router.getInstance().getCurrentRoute() === routes.IMPORT_DATA;
+ 
+     if (Router.getInstance().getCurrentRoute() === routes.SIGN_OUT) {
+       // If the sync status has not been fetched yet, optimistically display
+@@ -341,14 +336,6 @@
+   }
+ 
+   // <if expr="not is_chromeos">
+-  protected onImportDataClick_() {
+-    Router.getInstance().navigateTo(routes.IMPORT_DATA);
+-  }
+-
+-  protected onImportDataDialogClose_() {
+-    Router.getInstance().navigateToPreviousRoute();
+-    focusWithoutInk(this.$.importDataDialogTrigger);
+-  }
+ 
+   protected shouldLinkToProfileRow_(): boolean {
+     return !this.shouldShowSyncAccountControl_() &&
+diff --git a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.h b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.h
+--- a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.h
++++ b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.h
+@@ -20,6 +20,9 @@
+  public:
+   BookmarksUIConfig();
+   ~BookmarksUIConfig() override;
++
++  // Surf keeps the bookmark model/API for compatibility, but has no bookmark UI.
++  bool IsWebUIEnabled(content::BrowserContext*) override;
+ 
+   // content::WebUIConfig:
+   std::unique_ptr<content::WebUIController> CreateWebUIController(
+diff --git a/chrome/browser/profiles/profile.cc b/chrome/browser/profiles/profile.cc
+--- a/chrome/browser/profiles/profile.cc
++++ b/chrome/browser/profiles/profile.cc
+@@ -332,7 +332,7 @@
+ void Profile::RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(
+       prefs::kSearchSuggestEnabled,
+-      true,
++      false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ #if BUILDFLAG(IS_ANDROID)
+   registry->RegisterStringPref(
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -51,6 +51,7 @@
+ #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/surf_tab_close.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+@@ -2688,6 +2689,10 @@
+       DCHECK(web_app::HasPinnedHomeTab(this));
+       return true;
+ 
++    case CommandSurfMoveUp:
++      return context_index > 0;
++    case CommandSurfMoveDown:
++      return context_index + 1 < count();
+     case CommandToggleVertical:
+       return true;
+   }
+@@ -2703,6 +2708,16 @@
+     return;
+   }
+   switch (command_id) {
++    case CommandSurfMoveUp:
++    case CommandSurfMoveDown: {
++      const int destination = context_index +
++          (command_id == CommandSurfMoveUp ? -1 : 1);
++      if (ContainsIndex(destination)) {
++        MoveWebContentsAt(context_index, destination, false);
++      }
++      break;
++    }
++
+     case CommandNewTabToRight: {
+       base::UmaHistogramCounts1000(
+           "Tab.ContextMenu.NewTabToRight.SelectedTabsCount",
+@@ -2765,6 +2780,13 @@
+       base::UmaHistogramCounts1000("Tab.ContextMenu.CloseTab.SelectedTabsCount",
+                                    selection_model_.size());
+       base::RecordAction(UserMetricsAction("TabContextMenu_CloseTab"));
++      // This is the explicit native context-menu action only. API/script and
++      // whole-window closure retain their upstream semantics.
++      if (count() == 1) {
++        if (auto* browser = delegate_->GetBrowserWindowInterface()) {
++          surf::PrepareLastTabClose(browser, GetWebContentsAt(context_index));
++        }
++      }
+ 
+       std::optional<split_tabs::SplitTabId> split_id =
+           GetSplitForTab(context_index);
+@@ -4195,18 +4217,29 @@
+   }
+ 
+   const int start_index = active_index();
++  auto* browser = delegate_->GetBrowserWindowInterface();
++  auto* vertical = browser
++                       ? tabs::VerticalTabStripStateController::From(browser)
++                       : nullptr;
++  const bool flat_vertical_tabs = vertical && vertical->ShouldDisplayVerticalTabs();
+   std::optional<tab_groups::TabGroupId> start_group =
+       GetTabGroupForTab(start_index);
+ 
+   // Ensure the active tab is not in a collapsed group so the while loop can
+   // fallback on activating the active tab.
+-  DCHECK(!start_group.has_value() || !IsGroupCollapsed(start_group.value()));
++  DCHECK(flat_vertical_tabs || !start_group.has_value() ||
++         !IsGroupCollapsed(start_group.value()));
+ 
+   std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
+   const int delta = direction == TabRelativeDirection::kNext ? 1 : -1;
+   int index = (start_index + count() + delta) % count();
+ 
+-  auto is_tab_invalid = [this, &focused_group](int i) {
++  auto is_tab_invalid = [this, &focused_group, flat_vertical_tabs](int i) {
++    // Surf presents every tab in flat visual order. Collapse metadata remains
++    // intact for extensions, but cannot hide a visible row from navigation.
++    if (flat_vertical_tabs) {
++      return false;
++    }
+     // Do not select the tab if it is in a collapsed group.
+     if (IsTabCollapsed(i)) {
+       return true;
+@@ -5767,98 +5800,12 @@
+ 
+   gfx::Range block_tabs = gfx::Range(start_index, start_index + block_size);
+ 
+-  // First preference is a tab the block opened.
+-  int new_selected_index = GetIndexOfNextWebContentsOpenedBy(block_tabs);
+-  if (new_selected_index != TabStripModel::kNoTab &&
+-      !IsTabCollapsed(new_selected_index)) {
+-    return GetTabIndexAfterClosing(new_selected_index, block_tabs);
+-  }
+-
+-  // Second preference is a tab the block's opener opened.
+-  new_selected_index = GetIndexOfNextWebContentsOpenedByOpenerOf(block_tabs);
+-
+-  if (new_selected_index != TabStripModel::kNoTab &&
+-      !IsTabCollapsed(new_selected_index)) {
+-    return GetTabIndexAfterClosing(new_selected_index, block_tabs);
+-  }
+-
+-  // Third preference is the block's opener.
+-  for (size_t i = block_tabs.start(); i < block_tabs.end(); ++i) {
+-    tabs::TabInterface* opener = GetTabModelAtIndex(i)->opener();
+-    int opener_index = opener ? GetIndexOfTab(opener) : TabStripModel::kNoTab;
+-    if (opener_index != TabStripModel::kNoTab &&
+-        !block_tabs.Contains(gfx::Range(opener_index)) &&
+-        !IsTabCollapsed(opener_index)) {
+-      return GetTabIndexAfterClosing(opener_index, block_tabs);
+-    }
+-  }
+-
+-  // Fourth preference is a tab that belongs in the same parent collection as
+-  // `tab_or_collection`.
+-  const tabs::TabCollection* parent_collection_detached_object = nullptr;
+-  if (std::holds_alternative<tabs::DanglingUntriagedTabInterface>(
+-          tab_or_collection)) {
+-    tabs::TabInterface* tab =
+-        std::get<tabs::DanglingUntriagedTabInterface>(tab_or_collection);
+-    parent_collection_detached_object = tab->GetParentCollection();
+-  } else {
+-    tabs::TabCollection* collection =
+-        std::get<tabs::DanglingUntriagedTabCollection>(tab_or_collection);
+-    parent_collection_detached_object = collection->GetParentCollection();
+-  }
+-
+-  // Check if either the right of the block is present in
+-  // `parent_collection_range` or the left of the block.
+-  if (parent_collection_detached_object->type() ==
+-          tabs::TabCollection::Type::GROUP ||
+-      parent_collection_detached_object->type() ==
+-          tabs::TabCollection::Type::SPLIT) {
+-    const int first_tab_index = GetIndexOfTab(
+-        parent_collection_detached_object->GetTabAtIndexRecursive(0));
+-    const gfx::Range parent_collection_range =
+-        gfx::Range(first_tab_index,
+-                   first_tab_index +
+-                       parent_collection_detached_object->TabCountRecursive());
+-
+-    if (parent_collection_range.end() != block_tabs.end()) {
+-      return GetTabIndexAfterClosing(start_index + block_size, block_tabs);
+-    }
+-
+-    if (parent_collection_range.start() != block_tabs.start()) {
+-      return GetTabIndexAfterClosing(start_index - 1, block_tabs);
+-    }
+-  }
+-
+-  // When focus mode is active, prioritize selecting a tab within the focused
+-  // group so that tab removals/detaches preserve focus state.
+-  const std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
+-  if (focused_group) {
+-    const TabGroup* group = group_model_->GetTabGroup(*focused_group);
+-    if (group) {
+-      const gfx::Range group_range = group->ListTabs();
+-      for (uint32_t i = group_range.start(); i < group_range.end(); ++i) {
+-        if (!block_tabs.Contains(gfx::Range(i, i + 1))) {
+-          return GetTabIndexAfterClosing(i, block_tabs);
+-        }
+-      }
+-    }
+-  }
+-
+-  // Try to pick an uncollapsed index.
+-  std::optional<int> next_available = GetNextExpandedActiveTab(block_tabs);
+-  if (next_available.has_value()) {
+-    return GetTabIndexAfterClosing(next_available.value(), block_tabs);
+-  }
+-
+-  // Otherwise, prefer picking the tab after the last tab in the block.
+-  const int first_tab_in_block = static_cast<int>(block_tabs.start());
+-  const int last_tab_in_block = static_cast<int>(block_tabs.end() - 1);
+-
+-  if (last_tab_in_block >= (count() - 1)) {
+-    return first_tab_in_block - 1;
+-  }
+-
+-  return last_tab_in_block + 1 - block_tabs.length();
++  // Surf uses visual order after closing: next row below, otherwise previous.
++  // Keep collection membership and opener relationships intact for APIs.
++  const int next = start_index + block_size < count()
++                       ? start_index + block_size
++                       : start_index - 1;
++  return GetTabIndexAfterClosing(next, block_tabs);
+ }
+ 
+ std::vector<std::pair<tabs::TabInterface*, int>>
+diff --git a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
+--- a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
++++ b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
+@@ -180,6 +180,10 @@
+ 
+ BookmarksUIConfig::~BookmarksUIConfig() = default;
+ 
++bool BookmarksUIConfig::IsWebUIEnabled(content::BrowserContext*) {
++  return false;
++}
++
+ std::unique_ptr<content::WebUIController>
+ BookmarksUIConfig::CreateWebUIController(content::WebUI* web_ui,
+                                          const GURL& url) {
+diff --git a/chrome/browser/ui/surf_tab_close.h b/chrome/browser/ui/surf_tab_close.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/surf_tab_close.h
+@@ -0,0 +1,12 @@
++#ifndef CHROME_BROWSER_UI_SURF_TAB_CLOSE_H_
++#define CHROME_BROWSER_UI_SURF_TAB_CLOSE_H_
++class BrowserWindowInterface;
++namespace content { class WebContents; }
++namespace surf {
++// A replacement is created only after the page permits a final-tab close.
++void PrepareLastTabClose(BrowserWindowInterface* browser,
++                         content::WebContents* contents);
++void CompleteLastTabClose(BrowserWindowInterface* browser,
++                          content::WebContents* contents, bool proceed);
++}
++#endif
+diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
+--- a/chrome/browser/ui/unload_controller.cc
++++ b/chrome/browser/ui/unload_controller.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/unload_controller.h"
++#include "chrome/browser/ui/surf_tab_close.h"
+ 
+ #include <algorithm>
+ 
+@@ -227,6 +228,7 @@
+     return;
+   }
+ 
++  surf::CompleteLastTabClose(browser_, web_contents, proceed);
+   *proceed_to_fire_unload = BeforeUnloadFired(web_contents, proceed);
+ }
+ 
+diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
+--- a/components/tabs/public/tab_context_menu_command.h
++++ b/components/tabs/public/tab_context_menu_command.h
+@@ -39,6 +39,8 @@
+   CommandGlicSwitchToRecentConversation,
+   CommandGlicUnshare,
+   CommandToggleFocusGroup,
++  CommandSurfMoveUp,
++  CommandSurfMoveDown,
+ };
+ // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabContextMenuCommand)
+ 
+diff --git a/tools/metrics/histograms/metadata/tab/histograms.xml b/tools/metrics/histograms/metadata/tab/histograms.xml
+--- a/tools/metrics/histograms/metadata/tab/histograms.xml
++++ b/tools/metrics/histograms/metadata/tab/histograms.xml
+@@ -97,6 +97,8 @@
+   <variant name="Reload" summary="the Reload command"/>
+   <variant name="RemoveFromGroup" summary="the Remove from Group command"/>
+   <variant name="SendTabToSelf" summary="the Send to your device command"/>
++  <variant name="SurfMoveDown" summary="the Move down command"/>
++  <variant name="SurfMoveUp" summary="the Move up command"/>
+   <variant name="SwapWithActiveSplit"
+       summary="the Swap with Active Split command"/>
+   <variant name="ToggleFocusGroup"
+diff --git a/chrome/browser/ui/browser_view_prefs.cc b/chrome/browser/ui/browser_view_prefs.cc
+--- a/chrome/browser/ui/browser_view_prefs.cc
++++ b/chrome/browser/ui/browser_view_prefs.cc
+@@ -17,9 +17,8 @@
+ #if BUILDFLAG(IS_LINUX)
+ bool GetCustomFramePrefDefault() {
+ #if BUILDFLAG(IS_OZONE)
+-  return ui::OzonePlatform::GetInstance()
+-      ->GetPlatformProperties()
+-      .custom_frame_pref_default;
++  // Surf supplies Chromium native window controls on tiling compositors too.
++  return true;
+ #else
+   return false;
+ #endif  // BUILDFLAG(IS_OZONE)
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -1112,6 +1112,11 @@
+                   // The controller is only instantiated for normal browsers.
+                   return;
+                 }
++                if (context.GetProperty(chrome::kActionInvocationSourceKey) ==
++                    chrome::ActionInvocationSource::kKeyboardShortcut) {
++                  chrome::ToggleCollapseVerticalTabs(bwi);
++                  return;
++                }
+                 bool collapse = controller->GetCollapseState() ==
+                                 tabs::VerticalTabStripCollapseState::kExpanded;
+                 controller->RequestCollapse(collapse);
+diff --git a/ui/views/accessibility/view_ax_platform_node_delegate.cc b/ui/views/accessibility/view_ax_platform_node_delegate.cc
+--- a/ui/views/accessibility/view_ax_platform_node_delegate.cc
++++ b/ui/views/accessibility/view_ax_platform_node_delegate.cc
+@@ -384,12 +384,22 @@
+   }
+ 
+   const ChildWidgetsResult child_widgets_result = GetChildWidgets();
++  size_t widget_child_count = 0;
++  for (Widget* child_widget : child_widgets_result.child_widgets) {
++    auto& root_accessibility =
++        child_widget->GetRootView()->GetViewAccessibility();
++    auto* root_delegate =
++        static_cast<ViewAXPlatformNodeDelegate*>(&root_accessibility);
++    widget_child_count += root_accessibility.GetIsIgnored()
++                              ? root_delegate->GetChildCount()
++                              : 1;
++  }
+   if (child_widgets_result.is_tab_modal_showing) {
+     // In order to support the "read title (NVDAKey+T)" and "read window
+     // (NVDAKey+B)" commands in the NVDA screen reader, hide the rest of the UI
+     // from the accessibility tree when a modal dialog is showing.
+     DCHECK_EQ(child_widgets_result.child_widgets.size(), 1U);
+-    return 1;
++    return widget_child_count;
+   }
+ 
+   // Ignored views are not exposed in any accessibility platform APIs. Remove
+@@ -409,7 +419,7 @@
+     }
+   }
+ 
+-  return view_child_count + child_widgets_result.child_widgets.size();
++  return view_child_count + widget_child_count;
+ }
+ 
+ gfx::NativeViewAccessible ViewAXPlatformNodeDelegate::ChildAtIndex(
+@@ -454,8 +464,14 @@
+   // (NVDAKey+B)" commands in the NVDA screen reader. We need to hide the rest
+   // of the UI, other than the dialog, from the screen reader.
+   if (child_widgets_result.is_tab_modal_showing) {
++    DCHECK_EQ(child_widgets.size(), 1U);
++    auto& root_accessibility =
++        child_widgets[0]->GetRootView()->GetViewAccessibility();
++    if (root_accessibility.GetIsIgnored()) {
++      return static_cast<ViewAXPlatformNodeDelegate*>(&root_accessibility)
++          ->ChildAtIndex(index);
++    }
+     DCHECK_EQ(index, 0u);
+-    DCHECK_EQ(child_widgets.size(), 1U);
+     return child_widgets[0]->GetRootView()->GetNativeViewAccessible();
+   }
+ 
+@@ -478,9 +494,25 @@
+     }
+   }
+ 
+-  CHECK_LT(index, child_widgets_result.child_widgets.size())
+-      << "|index| should be less than the unignored child count.";
+-  return child_widgets[index]->GetRootView()->GetNativeViewAccessible();
++  for (Widget* child_widget : child_widgets) {
++    auto& root_accessibility =
++        child_widget->GetRootView()->GetViewAccessibility();
++    if (root_accessibility.GetIsIgnored()) {
++      auto* root_delegate =
++          static_cast<ViewAXPlatformNodeDelegate*>(&root_accessibility);
++      const size_t child_count = root_delegate->GetChildCount();
++      if (index < child_count) {
++        return root_delegate->ChildAtIndex(index);
++      }
++      index -= child_count;
++    } else {
++      if (index == 0) {
++        return child_widget->GetRootView()->GetNativeViewAccessible();
++      }
++      --index;
++    }
++  }
++  NOTREACHED() << "|index| should be less than the unignored child count.";
+ }
+ 
+ bool ViewAXPlatformNodeDelegate::HasModalDialog() const {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -104,6 +104,9 @@
+   float radial_highlight_opacity() { return radial_highlight_opacity_; }
+   const tabs::TabData& data() const { return tab_data_; }
+   bool IsActive() const { return active_; }
++  // Called only by the model's actual-removal notification, after unload.
++  void OnSurfTabWillBeRemoved(int index);
++  void OnSurfGroupVisualsChanged();
+   bool IsClosing() const { return !collection_node_; }
+   bool split() const { return split_; }
+   bool pinned() const { return pinned_; }
+@@ -235,6 +238,7 @@
+   tabs::TabData tab_data_;
+   bool active_ = false;
+   bool selected_ = false;
++  std::optional<int> surf_removal_focus_index_;
+   bool hovered_ = false;
+   bool split_ = false;
+   bool collapsed_ = false;
+diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
+--- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
++++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tabs/public/split_tab_data.h"
+@@ -18,8 +19,30 @@
+ #include "components/tabs/public/tab_group.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/navigation_controller.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/view_utils.h"
+ 
+ namespace {
++
++// Surf presents a flat vertical rail even when the model contains pinned/group
++// collections. Expose its model order explicitly instead of relying on ATs to
++// infer siblings through those collection wrappers.
++void UpdateSurfAccessiblePositions(RootTabCollectionNode* root,
++                                   TabStripModel* model) {
++  if (root->orientation() != TabStripOrientation::kVertical) {
++    return;
++  }
++  for (int index = 0; index < model->count(); ++index) {
++    auto* node = root->GetNodeForHandle(model->GetTabAtIndex(index)->GetHandle());
++    if (!node) {
++      continue;
++    }
++    if (auto* tab = views::AsViewClass<TabView>(node->view())) {
++      tab->GetViewAccessibility().SetPosInSet(index + 1);
++      tab->GetViewAccessibility().SetSetSize(model->count());
++    }
++  }
++}
+ 
+ tabs::ConstChildPtr GetNodeFromHandle(
+     const tabs::TabCollection::NodeHandle& handle) {
+@@ -53,6 +76,7 @@
+   tab_strip_model_->Root()->AddObserver(this);
+   tab_strip_model_->SetTabStripUI(this);
+   add_node_view_to_parent_.Run(Initialize());
++  UpdateSurfAccessiblePositions(this, tab_strip_model_);
+ }
+ 
+ void RootTabCollectionNode::Reset() {
+@@ -213,6 +237,7 @@
+     selected_tabs_ = selected_tabs;
+   }
+ 
++  UpdateSurfAccessiblePositions(this, tab_strip_model_);
+   NotifyTabSelectionChanged(changed_tabs);
+ }
+ 
+@@ -222,6 +247,14 @@
+ 
+ void RootTabCollectionNode::OnTabWillBeRemoved(tabs::TabInterface* tab,
+                                                int index) {
++  // This notification occurs after before-unload approval and before model
++  // removal. A cancelled request never stores focus state; a later move/close
++  // supplies its current index, including removals from a multi-selection.
++  if (auto* node = GetNodeForHandle(tab->GetHandle())) {
++    if (auto* tab_view = views::AsViewClass<TabView>(node->view())) {
++      tab_view->OnSurfTabWillBeRemoved(index);
++    }
++  }
+   GetController()->GetDragHandler().OnTabWillBeRemoved(tab->GetContents());
+ }
+ 
+@@ -241,6 +274,19 @@
+   if (change.type == TabGroupChange::kEditorOpened) {
+     group_node->GetController()->ShowGroupEditorBubble(group_node);
+   } else if (change.type == TabGroupChange::kVisualsChanged) {
++    // Flat Surf rows retain group membership and announce its current name.
++    // Group visual changes do not otherwise update the individual tab labels.
++    for (int index = 0; index < tab_strip_model_->count(); ++index) {
++      auto* tab = tab_strip_model_->GetTabAtIndex(index);
++      if (tab->GetGroup() != change.group) {
++        continue;
++      }
++      if (auto* node = GetNodeForHandle(tab->GetHandle())) {
++        if (auto* tab_view = views::AsViewClass<TabView>(node->view())) {
++          tab_view->OnSurfGroupVisualsChanged();
++        }
++      }
++    }
+     // If the group whose visual data (e.g., color) changed is currently
+     // focused, update the focus mode theme color.
+     if (tab_strip_model_->GetFocusedGroup() == change.group) {
+diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+--- a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
++++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+@@ -79,7 +79,8 @@
+     bool check_can_support) const {
+   switch (feature) {
+     case WindowFeature::kFeatureBookmarkBar:
+-      return true;
++      // Surf excludes bookmark UI, including hidden accessibility descendants.
++      return false;
+     case WindowFeature::kFeatureTabStrip:
+     case WindowFeature::kFeatureToolbar:
+     case WindowFeature::kFeatureLocationBar:
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -20450,6 +20450,15 @@
+     <message name="IDS_OSCRYPTASYNC_AVAILABILITY_INFOBAR_BUTTON" desc="The text of the button to proceed with relaunching the entire browser to resolve keychain permission issues.">
+       Relaunch
+     </message>
++    <message name="IDS_SURF_TABS" desc="Name of Surf's vertical list of browser tabs and its toggle button.">Tabs</message>
++    <message name="IDS_SURF_TABS_TOOLTIP" desc="Tooltip for the tabs panel toggle, including its keyboard shortcut.">Tabs (<ph name="SHORTCUT">$1<ex>Ctrl+Shift+L</ex></ph>)</message>
++    <message name="IDS_SURF_HISTORY" desc="Surf rail button that opens browsing history.">History</message>
++    <message name="IDS_SURF_LOCAL_ONLY" desc="Surf rail account status when history sync is off.">Local only</message>
++    <message name="IDS_SURF_PRIVATE_NOT_SAVED" desc="Surf private-window rail status; private history is not saved.">Private · not saved</message>
++    <message name="IDS_SURF_ACCOUNT_LOCAL_ONLY" desc="Accessible name and tooltip of Surf's account dialog button, including local-only status.">Account — Local only</message>
++    <message name="IDS_SURF_ACCOUNT_PRIVATE" desc="Accessible name of the disabled account button in a private Surf window.">Account unavailable in private windows — history is not saved</message>
++    <message name="IDS_SURF_MOVE_TAB_UP" desc="Tab context menu command to move a tab one position up in Surf's vertical list.">Move up</message>
++    <message name="IDS_SURF_MOVE_TAB_DOWN" desc="Tab context menu command to move a tab one position down in Surf's vertical list.">Move down</message>
+   </messages>
+ </release>
+ </grit>

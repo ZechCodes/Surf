@@ -63,7 +63,7 @@ class IntegrityTests(unittest.TestCase):
         self.surf.DEPOT.mkdir()
         self.out = self.src / 'out/Surf-linux-x64'
         self.out.mkdir(parents=True)
-        for folder in ['build', 'patches']:
+        for folder in ['build', 'patches', 'native']:
             shutil.copytree(ROOT / folder, self.root / folder)
         fixture = ROOT / 'tests/bootstrap/fixtures'
         for name in json.loads((fixture / 'manifest.json').read_text())['files']:
@@ -110,9 +110,19 @@ elif os.environ.get('SURF_FIXTURE_MODE')=='gn-failure':
  sys.exit(9)
 ''')
         gn.chmod(0o755)
+        cmake = self.surf.DEPOT / 'cmake'
+        cmake.write_text('''#!/usr/bin/env python3
+import sys
+from pathlib import Path
+if '--build' in sys.argv:
+ out=Path(sys.argv[sys.argv.index('--build')+1]); out.mkdir(parents=True,exist_ok=True)
+ (out/'surf-auth-service').write_text('fixture privileged helper')
+ (out/'surf-auth-service').chmod(0o755)
+''')
+        cmake.chmod(0o755)
         ninja = self.surf.DEPOT / 'autoninja'
         ninja.write_text('''#!/usr/bin/env python3
-import json,os,sys,time
+import json,os,sys,time,shutil
 from pathlib import Path
 out=Path(sys.argv[2]); mode=os.environ.get('SURF_FIXTURE_MODE')
 if mode in ('compile-failure','interrupt'):
@@ -126,7 +136,8 @@ for name,data in [('chrome','fixture executable'),('libfeature.so','fixture libr
 (out/'assets').mkdir(exist_ok=True)
 (out/'assets'/'data').write_text('nested asset')
 if not (out/'feature-link').is_symlink(): (out/'feature-link').symlink_to('libfeature.so')
-(out/'deps.json').write_text(json.dumps(['chrome','libfeature.so','resources.pak','feature-link','assets']))
+shutil.copy2(out.parent/'Surf-native-tools/surf-auth-service',out/'surf-auth-service')
+(out/'deps.json').write_text(json.dumps(['chrome','libfeature.so','resources.pak','feature-link','assets','surf-auth-service']))
 ''')
         ninja.chmod(0o755)
         git(self.root, 'init', '-q')
@@ -252,13 +263,21 @@ if not (out/'feature-link').is_symlink(): (out/'feature-link').symlink_to('libfe
             self.package()
 
     def test_changed_runtime_bytes_rejected(self):
-        for name in ['chrome', 'libfeature.so', 'resources.pak', 'assets/data']:
+        for name in ['chrome', 'libfeature.so', 'resources.pak', 'assets/data', 'surf-auth-service']:
             with self.subTest(name=name):
                 self.build()
                 (self.out / name).write_text('post-success contamination')
                 with self.assertRaises(SystemExit):
                     self.package()
                 self.assertFalse(self.artifacts.exists())
+
+    def test_native_source_patch_mismatch_rejected(self):
+        self.surf.patch(None)
+        source = self.root / 'native/history/store.cc'
+        source.write_text(source.read_text() + '\n// unstaged native edit\n')
+        with self.assertRaisesRegex(SystemExit, 'Native patch/source mismatch'):
+            self.build()
+        self.assertFalse((self.out / 'surf-provenance.json').exists())
 
     def test_runtime_membership_rejected(self):
         for mutation in ['add-file', 'add-directory', 'remove-file', 'add-dep', 'remove-dep', 'rename']:

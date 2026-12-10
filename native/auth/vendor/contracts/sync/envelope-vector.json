@@ -1,0 +1,42 @@
+{
+  "warning": "PUBLIC TEST KEYS ONLY. Never reuse these keys or nonces in a real client.",
+  "epoch_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "signing_seed_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "signing_public_spki_hex": "302a300506032b65700321002543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d",
+  "derived_key_hex": "ede733bc29878ffcba2a572884062ac1f9555f6ca197b0c2e7e2ec642b8cfac5",
+  "aad_utf8": "{\"account_id\":\"00000000-0000-4000-8000-000000000001\",\"base_seq\":\"0\",\"collection\":\"history.visit\",\"device_id\":\"00000000-0000-4000-8000-000000000003\",\"entity_id\":\"1:00000000-0000-4000-8000-000000000005\",\"generation\":\"1\",\"key_version\":1,\"kind\":\"create\",\"op_id\":\"00000000-0000-4000-8000-000000000004\",\"protocol\":1,\"schema\":1,\"stream_id\":\"00000000-0000-4000-8000-000000000002\",\"suite\":\"A256GCM\"}",
+  "plaintext": {
+    "visit_id": "1:00000000-0000-4000-8000-000000000005",
+    "navigation_id": "00000000-0000-4000-8000-000000000006",
+    "url": "https://example.test/final",
+    "title": "Example visit",
+    "visited_at": "2026-10-17T12:00:00.000Z",
+    "transition": "link",
+    "redirect_chain": [
+      "https://example.test/start",
+      "https://example.test/final"
+    ]
+  },
+  "plaintext_utf8": "{\"navigation_id\":\"00000000-0000-4000-8000-000000000006\",\"redirect_chain\":[\"https://example.test/start\",\"https://example.test/final\"],\"title\":\"Example visit\",\"transition\":\"link\",\"url\":\"https://example.test/final\",\"visit_id\":\"1:00000000-0000-4000-8000-000000000005\",\"visited_at\":\"2026-10-17T12:00:00.000Z\"}",
+  "unsigned_utf8": "{\"account_id\":\"00000000-0000-4000-8000-000000000001\",\"base_seq\":\"0\",\"collection\":\"history.visit\",\"device_id\":\"00000000-0000-4000-8000-000000000003\",\"entity_id\":\"1:00000000-0000-4000-8000-000000000005\",\"envelope\":{\"ciphertext\":\"fM63rByBU_GqtBj-s6oRSB74tRLnnxcOmYirfvVgRN5Ubdkw8iNhnaMhlAXZW9eanTvCK-smwXNpWfNO7SVAMeniWC6td8wXSOC3EjRJgDMHRd-iZl7pJYFkpv-tm7oGoRrPL6foQotXhQ6zOMjf0_rl-PgS6rhpYqhm6mWOhOwvGArdL6iXePXNde6I8R0UlFuL2GoSlotcorcgARaBXwa5FQodXmf7bf-D-ko5YqfFTNVIBeL2G0woS2RLCti3QTKiqGQ9yuJrnWpAbz72t5R4ulmt07lLcS9LSQwmZ0GSOJnjrIv2-3jq4NoWvfb35b5JR2tkzEEM5nkDkla7qqQHKvMdEdKxEOy3b0Iqfk3r-ajXo4f-JgWvTEFa_P4rrfnqTNLANoxm0AdgrN4BcPOBlpU38TcDhLpwwcA72sE\",\"key_version\":1,\"nonce\":\"AAECAwQFBgcICQoL\",\"suite\":\"A256GCM\"},\"generation\":\"1\",\"kind\":\"create\",\"op_id\":\"00000000-0000-4000-8000-000000000004\",\"protocol\":1,\"schema\":1,\"stream_id\":\"00000000-0000-4000-8000-000000000002\"}",
+  "operation": {
+    "protocol": 1,
+    "account_id": "00000000-0000-4000-8000-000000000001",
+    "stream_id": "00000000-0000-4000-8000-000000000002",
+    "device_id": "00000000-0000-4000-8000-000000000003",
+    "op_id": "00000000-0000-4000-8000-000000000004",
+    "collection": "history.visit",
+    "generation": "1",
+    "kind": "create",
+    "entity_id": "1:00000000-0000-4000-8000-000000000005",
+    "schema": 1,
+    "base_seq": "0",
+    "envelope": {
+      "suite": "A256GCM",
+      "key_version": 1,
+      "nonce": "AAECAwQFBgcICQoL",
+      "ciphertext": "fM63rByBU_GqtBj-s6oRSB74tRLnnxcOmYirfvVgRN5Ubdkw8iNhnaMhlAXZW9eanTvCK-smwXNpWfNO7SVAMeniWC6td8wXSOC3EjRJgDMHRd-iZl7pJYFkpv-tm7oGoRrPL6foQotXhQ6zOMjf0_rl-PgS6rhpYqhm6mWOhOwvGArdL6iXePXNde6I8R0UlFuL2GoSlotcorcgARaBXwa5FQodXmf7bf-D-ko5YqfFTNVIBeL2G0woS2RLCti3QTKiqGQ9yuJrnWpAbz72t5R4ulmt07lLcS9LSQwmZ0GSOJnjrIv2-3jq4NoWvfb35b5JR2tkzEEM5nkDkla7qqQHKvMdEdKxEOy3b0Iqfk3r-ajXo4f-JgWvTEFa_P4rrfnqTNLANoxm0AdgrN4BcPOBlpU38TcDhLpwwcA72sE"
+    },
+    "signature": "1t-kK2swZJT6im-q2MEFFd_xtAEvq9Uh6eq1W-r0bZIK_J4PeMYxtpRpYDjlEIDyFww2pXDRci6Y_5n3UfOjBQ"
+  }
+}

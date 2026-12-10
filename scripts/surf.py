@@ -137,6 +137,42 @@ def verify_patched_source():
             subprocess.run(command, cwd=SRC, env=check_env, check=True)
 
 
+def verify_native_sources():
+    """The reviewable native sources must match their recorded Chromium patch."""
+    pairs = [(p, SRC / 'surf/native/history' / p.name)
+             for p in sorted((ROOT / 'native/history').glob('*')) if p.is_file()]
+    glue = ROOT / 'native/auth/chromium'
+    pairs += [(p, SRC / p.relative_to(glue)) for p in sorted(glue.rglob('*'))
+              if p.is_file()]
+    # History sync (#44, patch 0008): the portable client sources and the
+    # Chromium service. CMake, README and evidence stay out of Chromium.
+    pairs += [(p, SRC / 'surf/native/sync' / p.name)
+              for p in sorted((ROOT / 'native/sync').glob('*'))
+              if p.is_file() and p.suffix in ('.cc', '.h')]
+    sync_glue = ROOT / 'native/sync/chromium'
+    pairs += [(p, SRC / p.relative_to(sync_glue))
+              for p in sorted(sync_glue.rglob('*')) if p.is_file()]
+    for original, patched in pairs:
+        if not patched.is_file() or digest(original) != digest(patched):
+            raise SystemExit('Native patch/source mismatch: ' + str(original))
+    return {str(p.relative_to(ROOT)): digest(p) for p in sorted((ROOT / 'native').rglob('*'))
+            if p.is_file()}
+
+
+def build_auth_helper(out):
+    helper_build = LOCAL / 'native-auth'
+    run(['cmake', '-S', ROOT / 'native/auth', '-B', helper_build,
+         '-DCMAKE_BUILD_TYPE=Release'])
+    run(['cmake', '--build', helper_build, '--target', 'surf-auth-service', '-j2'])
+    helper = helper_build / 'surf-auth-service'
+    staged = out.parent / 'Surf-native-tools' / 'surf-auth-service'
+    staged.parent.mkdir(exist_ok=True)
+    if not staged.exists() or digest(staged) != digest(helper):
+        shutil.copy2(helper, staged)
+    staged.chmod(0o755)
+    return digest(staged)
+
+
 def verify_dependencies():
     """Check acquired Git revisions AND tracked index/worktree state explicitly.
 
@@ -198,6 +234,8 @@ def build_output(args, out, dependencies):
                'status': git('status', '--porcelain', cwd=ROOT)}
     gn_args = (ROOT / 'build/config/common.gn').read_text() + (ROOT / f'build/config/{args.target}.gn').read_text()
     patch_hashes = {p.name: digest(p) for p in patches()}
+    native_sources = verify_native_sources()
+    helper_hash = build_auth_helper(out) if args.target == 'linux-x64' else None
     (out / 'args.gn').write_text(gn_args)
     run([SRC / 'buildtools' / ('mac' if platform.system() == 'Darwin' else 'linux64') / 'gn',
          'gen', out, '--fail-on-unused-args'], cwd=SRC)
@@ -207,6 +245,10 @@ def build_output(args, out, dependencies):
     if verify_dependencies() != dependencies:
         raise SystemExit('Acquired dependencies changed during build.')
     verify_patched_source()
+    if verify_native_sources() != native_sources:
+        raise SystemExit('Native sources changed during compilation.')
+    if helper_hash and digest(out / 'surf-auth-service') != helper_hash:
+        raise SystemExit('Built helper differs from the declared runtime dependency.')
     if (overlay != {'commit': git('rev-parse', 'HEAD', cwd=ROOT),
                     'status': git('status', '--porcelain', cwd=ROOT)}
             or patch_hashes != {p.name: digest(p) for p in patches()}
@@ -225,6 +267,8 @@ def build_output(args, out, dependencies):
                   'platform': platform.platform(), 'target': args.target, 'jobs': args.jobs,
                   'elapsed_build_seconds': round(time.monotonic()-start, 2), 'gn_args': gn_args,
                   'patch_sha256': patch_hashes, 'git_dependencies': dependencies,
+                  'native_source_sha256': native_sources,
+                  'auth_helper_sha256': helper_hash,
                   'source_diff': git('diff', '--stat'),
                   'runtime_manifest_sha256': digest(out / 'surf-runtime-manifest.json'),
                   'runtime_capture': 'after successful autoninja and source verification',
