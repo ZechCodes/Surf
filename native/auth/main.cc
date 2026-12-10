@@ -2,7 +2,9 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#if defined(__linux__)
 #include <sys/prctl.h>
+#endif
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -93,7 +95,9 @@ Json Run(const std::string &profile, const Json &r) {
 int main(int argc, char **argv) {
   rlimit core{0, 0};
   setrlimit(RLIMIT_CORE, &core);
+#if defined(__linux__)
   prctl(PR_SET_DUMPABLE, 0);
+#endif
   umask(0077);
   try {
     Require(argc == 3 && std::string(argv[1]) == "--profile" &&

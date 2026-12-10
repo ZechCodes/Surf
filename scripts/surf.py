@@ -159,12 +159,47 @@ def verify_native_sources():
             if p.is_file()}
 
 
-def build_auth_helper(out):
-    helper_build = LOCAL / 'native-auth'
+# Where the wrapper-built helper lands inside each target's runtime output.
+HELPER_RUNTIME_PATH = {'linux-x64': 'surf-auth-service',
+                       'mac-arm64': 'Surf.app/Contents/MacOS/surf-auth-service',
+                       'mac-x64': 'Surf.app/Contents/MacOS/surf-auth-service'}
+MAC_ARCH = {'mac-arm64': 'arm64', 'mac-x64': 'x86_64'}
+
+
+def mac_helper_link_check(helper, arch):
+    """The bundled Mac helper must be single-arch and link only macOS system libraries."""
+    archs = subprocess.run(['lipo', '-archs', helper], check=True, text=True,
+                           capture_output=True).stdout.split()
+    if archs != [arch]:
+        raise SystemExit(f'Mac auth helper is not {arch}-only: ' + ' '.join(archs))
+    lines = subprocess.run(['otool', '-L', helper], check=True, text=True,
+                           capture_output=True).stdout.splitlines()[1:]
+    libs = [line.strip().split(' (')[0] for line in lines if line.strip()]
+    foreign = [lib for lib in libs
+               if not lib.startswith(('/usr/lib/', '/System/Library/'))]
+    if foreign:
+        raise SystemExit('Mac auth helper links non-system libraries: ' + ', '.join(foreign))
+
+
+def build_auth_helper(out, target):
+    if target == 'linux-x64':
+        helper_build = LOCAL / 'native-auth'
+        configure = []
+    else:
+        # OpenSSL >=3.2 links statically (CMakeLists.txt); the default is
+        # Homebrew's openssl@3. Nothing from Homebrew may remain a runtime dylib.
+        helper_build = LOCAL / ('native-auth-' + target)
+        openssl = os.environ.get('OPENSSL_ROOT_DIR') or subprocess.run(
+            ['brew', '--prefix', 'openssl@3'], check=True, text=True,
+            capture_output=True).stdout.strip()
+        configure = ['-DCMAKE_OSX_ARCHITECTURES=' + MAC_ARCH[target],
+                     '-DOPENSSL_ROOT_DIR=' + openssl]
     run(['cmake', '-S', ROOT / 'native/auth', '-B', helper_build,
-         '-DCMAKE_BUILD_TYPE=Release'])
+         '-DCMAKE_BUILD_TYPE=Release', *configure])
     run(['cmake', '--build', helper_build, '--target', 'surf-auth-service', '-j2'])
     helper = helper_build / 'surf-auth-service'
+    if target.startswith('mac'):
+        mac_helper_link_check(helper, MAC_ARCH[target])
     staged = out.parent / 'Surf-native-tools' / 'surf-auth-service'
     staged.parent.mkdir(exist_ok=True)
     if not staged.exists() or digest(staged) != digest(helper):
@@ -235,7 +270,8 @@ def build_output(args, out, dependencies):
     gn_args = (ROOT / 'build/config/common.gn').read_text() + (ROOT / f'build/config/{args.target}.gn').read_text()
     patch_hashes = {p.name: digest(p) for p in patches()}
     native_sources = verify_native_sources()
-    helper_hash = build_auth_helper(out) if args.target == 'linux-x64' else None
+    helper_hash = (build_auth_helper(out, args.target)
+                   if args.target in HELPER_RUNTIME_PATH else None)
     (out / 'args.gn').write_text(gn_args)
     run([SRC / 'buildtools' / ('mac' if platform.system() == 'Darwin' else 'linux64') / 'gn',
          'gen', out, '--fail-on-unused-args'], cwd=SRC)
@@ -247,7 +283,7 @@ def build_output(args, out, dependencies):
     verify_patched_source()
     if verify_native_sources() != native_sources:
         raise SystemExit('Native sources changed during compilation.')
-    if helper_hash and digest(out / 'surf-auth-service') != helper_hash:
+    if helper_hash and digest(out / HELPER_RUNTIME_PATH[args.target]) != helper_hash:
         raise SystemExit('Built helper differs from the declared runtime dependency.')
     if (overlay != {'commit': git('rev-parse', 'HEAD', cwd=ROOT),
                     'status': git('status', '--porcelain', cwd=ROOT)}
@@ -260,6 +296,8 @@ def build_output(args, out, dependencies):
     binary_hash = digest(binary)
     if runtime['files'].get(binary_relative, {}).get('sha256') != binary_hash:
         raise SystemExit('Runtime inventory omits or mismatches the main executable.')
+    if helper_hash and runtime['files'].get(HELPER_RUNTIME_PATH[args.target], {}).get('sha256') != helper_hash:
+        raise SystemExit('Runtime inventory omits or mismatches the auth helper.')
     write_json(out / 'surf-runtime-manifest.json', runtime)
     provenance = {'schema_version': SCHEMA, 'build_id': uuid.uuid4().hex,
                   'pin': PIN, 'overlay_commit': overlay['commit'],

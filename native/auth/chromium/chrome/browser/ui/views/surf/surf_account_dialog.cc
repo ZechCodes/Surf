@@ -5,6 +5,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/surf/account/surf_account_client.h"
 #include "chrome/browser/surf/sync/surf_sync_service.h"
@@ -243,11 +244,20 @@ private:
       const std::string error = code ? *code : "account_unavailable";
       if (error == "broker_not_configured")
         message += "A compatible Surf sign-in service is not configured.";
+#if BUILDFLAG(IS_MAC)
+      else if (error == "secret_store_locked")
+        message += "Unlock your login keychain to continue.";
+      else if (error == "secret_store_missing")
+        message += "An unlocked macOS login keychain is required.";
+      else if (error == "secret_store_unavailable")
+        message += "Surf cannot use the macOS login keychain.";
+#else
       else if (error == "secret_store_locked")
         message += "Unlock your system keyring to continue.";
       else if (error == "secret_store_missing" ||
                error == "secret_store_unavailable")
         message += "An unlocked Linux Secret Service keyring is required.";
+#endif
       else if (error == "roster_gap")
         message += "Device changes need verification from an approved device "
                    "or a current recovery bundle.";

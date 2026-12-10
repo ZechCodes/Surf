@@ -12,6 +12,7 @@
 #include "base/process/process.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include <fcntl.h>
 #include <poll.h>
@@ -25,6 +26,22 @@ namespace surf {
 namespace {
 base::DictValue Failure(const char *code) {
   return base::DictValue().Set("ok", false).Set("error", code);
+}
+// macOS has no pipe2. Its LaunchProcess spawns with POSIX_SPAWN_CLOEXEC_DEFAULT,
+// so only fds_to_remap reach the helper even before FD_CLOEXEC is set here.
+int CloexecPipe(int fds[2]) {
+#if BUILDFLAG(IS_MAC)
+  if (pipe(fds))
+    return -1;
+  if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) || fcntl(fds[1], F_SETFD, FD_CLOEXEC)) {
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+  }
+  return 0;
+#else
+  return pipe2(fds, O_CLOEXEC);
+#endif
 }
 base::DictValue Invoke(base::FilePath profile, base::DictValue request) {
   std::string input;
@@ -40,10 +57,10 @@ base::DictValue Invoke(base::FilePath profile, base::DictValue request) {
       (st.st_uid != getuid() && st.st_uid != 0))
     return Failure("account_helper_missing_or_unsafe");
   int in[2], out[2];
-  if (pipe2(in, O_CLOEXEC))
+  if (CloexecPipe(in))
     return Failure("account_pipe_failed");
   base::ScopedFD child_input(in[0]), parent_input(in[1]);
-  if (pipe2(out, O_CLOEXEC))
+  if (CloexecPipe(out))
     return Failure("account_pipe_failed");
   base::ScopedFD parent_output(out[0]), child_output(out[1]);
   base::ScopedFD null_fd(open("/dev/null", O_RDWR | O_CLOEXEC));
@@ -56,8 +73,14 @@ base::DictValue Invoke(base::FilePath profile, base::DictValue request) {
   options.fds_to_remap = {{child_input.get(), STDIN_FILENO},
                           {child_output.get(), STDOUT_FILENO},
                           {null_fd.get(), STDERR_FILENO}};
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
   options.kill_on_parent_death = true;
-  // Inherit the desktop DBus session for Secret Service and external login.
+#endif
+  // macOS has no kill_on_parent_death. If the browser dies, the helper's pipes
+  // close and its own bounds end it: the login callback wait is 180 s and the
+  // callback read 3 s.
+  // Inherit the desktop DBus session (Linux Secret Service) or the user's
+  // security session (macOS Keychain) and external login.
   // No credentials or request contents enter argv or environment.
   base::Process process = base::LaunchProcess(cmd, options);
   child_input.reset();

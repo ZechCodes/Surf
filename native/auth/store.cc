@@ -1,12 +1,15 @@
 #include "store.h"
 #include <fcntl.h>
 #include <filesystem>
+#if !defined(__APPLE__)
 #include <libsecret/secret.h>
+#endif
 #include <memory>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 namespace surf::auth {
+#if !defined(__APPLE__)
 namespace {
 const SecretSchema schema = {"org.surf.NativeAccount.v1",
                              SECRET_SCHEMA_NONE,
@@ -122,6 +125,17 @@ private:
 std::unique_ptr<Vault> OpenSecretService(const std::string &p) {
   return std::make_unique<SecretVault>(p);
 }
+#endif // !__APPLE__: the macOS Keychain Vault is in store_mac.cc.
+namespace {
+// macOS fsync does not reach stable storage; F_FULLFSYNC does.
+bool Sync(int fd) {
+#if defined(__APPLE__)
+  return fcntl(fd, F_FULLFSYNC) == 0;
+#else
+  return fsync(fd) == 0;
+#endif
+}
+} // namespace
 std::string ReadFile(const std::string &path, size_t limit) {
   int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   Require(fd >= 0, "configuration_missing");
@@ -153,13 +167,13 @@ void AtomicPublicFile(const std::string &path, const std::string &s) {
     }
     p += n;
   }
-  bool ok = fsync(fd) == 0;
+  bool ok = Sync(fd);
   close(fd);
   Require(ok && rename(temp.c_str(), path.c_str()) == 0, "state_write_failed");
   auto parent = std::filesystem::path(path).parent_path();
   fd = open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   Require(fd >= 0, "state_write_failed");
-  ok = fsync(fd) == 0;
+  ok = Sync(fd);
   close(fd);
   Require(ok, "state_write_failed");
 }
